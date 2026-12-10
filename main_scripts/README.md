@@ -49,8 +49,32 @@ Lanczos eigensolver:
 - `EIGENSOLVER_MAX_ITERATIONS` (default `1000`): the maximum number of Lanczos
   iterations.
 
-These are distinct from `LANCZOS_EPSILON` and `LANCZOS_MAX_ITERATIONS`, which
-belong to the Lanczos internal to the Chebyshev and Zolotarev operators.
+These are distinct from `LANCZOS_EPSILON` (default `1e-6`) and
+`LANCZOS_MAX_ITERATIONS` (default `1000`), which belong to the Lanczos internal
+to the Chebyshev and Zolotarev operators, and to the Lanczos that builds the
+deflation subspace of the "KL" generic and invert main programs.
+
+The "KL" generic and invert main programs (overlap-kl-pfrac) deflate the low
+modes of the sign function, controlled by the following iterable parameters,
+which follow the other "KL"-specific ones (the "KL" eigens main program does not
+use them):
+- `LANCZOS_EPSILON`, `LANCZOS_MAX_ITERATIONS`: see above. The programs read
+  "Lanczos max iters" but do not use it.
+- `DEFLATION_LANCZOS_MAX_VECTORS` (default `256`): the cap on the deflation
+  Lanczos, all of whose vectors are kept in memory.
+- `DEFLATION_K` (default `0`, i.e. deflation off): the number of low modes of
+  X^2 deflated; assign a positive integer to activate deflation.
+
+The "KL" invert main program also adds, after all its other iterable
+parameters:
+- `PRECONDITIONER_SCALING_FACTOR` (default `1.0`): mu of both preconditioner
+  levels; `SCALING_FACTOR` remains mu of the outer operator, the one inverted.
+  Setting or varying it enables preconditioning, like the other preconditioner
+  parameters.
+
+The programs themselves require `DEFLATION_K` in `[0, 64]` and, when `DEFLATION_K`
+is positive, `DEFLATION_LANCZOS_MAX_VECTORS` in `[DEFLATION_K + 1, 1024]`;
+these bounds are not checked by `scan.sh`.
 
 In summary, the sections of `input.txt` include:
 1. **Environment Variables** – General paths and directories.

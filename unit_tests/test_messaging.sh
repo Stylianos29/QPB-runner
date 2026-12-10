@@ -31,3 +31,39 @@ unittest_option=${1:-$unittest_option_default_value}
 
 # CUSTOM FUNCTIONS UNIT TESTS
 
+test_replace_string_in_file_placeholder_substring() {
+    # A placeholder that is a substring of a longer one ("_SCALING_FACTOR_"
+    # inside "_PRECONDITIONER_SCALING_FACTOR_") must leave the longer one
+    # intact, in whichever order the two are replaced.
+    local temp_file
+    temp_file=$(mktemp) || return 1
+    local expected_content=$'Scaling factor = 2.0;\nPreconditioner scaling factor = 0.5;'
+    local result=0
+
+    for order in "short_first" "long_first"; do
+        printf '%s\n%s\n' "Scaling factor = _SCALING_FACTOR_;" \
+            "Preconditioner scaling factor = _PRECONDITIONER_SCALING_FACTOR_;" \
+                                                                > "$temp_file"
+        if [ "$order" == "short_first" ]; then
+            replace_string_in_file "$temp_file" "_SCALING_FACTOR_" "2.0"
+            replace_string_in_file "$temp_file" \
+                                    "_PRECONDITIONER_SCALING_FACTOR_" "0.5"
+        else
+            replace_string_in_file "$temp_file" \
+                                    "_PRECONDITIONER_SCALING_FACTOR_" "0.5"
+            replace_string_in_file "$temp_file" "_SCALING_FACTOR_" "2.0"
+        fi
+
+        if [ "$(cat "$temp_file")" != "$expected_content" ]; then
+            echo "ERROR: Order '${order}' gave: '$(cat "$temp_file")'."
+            result=1
+        fi
+    done
+
+    rm -f "$temp_file"
+    return $result
+}
+
+
+unittest $unittest_option
+

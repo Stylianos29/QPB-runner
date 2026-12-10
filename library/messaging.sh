@@ -447,8 +447,11 @@ replace_string_in_file()
     local target_string="$2"
     local replacement_string="$3"
     
-    # Perform the replacement using sed
-    sed -i "s@${target_string}@${replacement_string}@g" "$file_path"
+    # Perform the replacement using sed. The target is anchored at word
+    # boundaries ("\b"; "_" is a word character) so that a placeholder that is
+    # a substring of a longer one, e.g. "_SCALING_FACTOR_" inside
+    # "_PRECONDITIONER_SCALING_FACTOR_", does not corrupt the longer one.
+    sed -i "s@\b${target_string}\b@${replacement_string}@g" "$file_path"
     if [ $? -ne 0 ]; then
         local error_message="Could not replace '${target_string}' string "
         error_message+="in '${file_path}'."
@@ -547,7 +550,8 @@ fill_in_parameter_file()
     value="${!constant_parameter}"
 
     # Use sed to perform the replacement
-    sed -i "s@_${constant_parameter}_@${value}@g" "$EMPTY_PARAMETERS_TEMPLATE_FILE"
+    # Anchored at word boundaries; see "replace_string_in_file"
+    sed -i "s@\b_${constant_parameter}_\b@${value}@g" "$EMPTY_PARAMETERS_TEMPLATE_FILE"
   done
 
 }

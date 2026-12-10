@@ -432,6 +432,13 @@ case "${overlap_operator_method_label}" in
         )
         ;;
 esac
+# NOTE: The KL invert main program also has a preconditioner scaling factor.
+# Setting or varying it enables preconditioning as well, but it is not reset
+# below when preconditioning is disabled: the program reads it regardless and
+# requires a positive value.
+if [[ "${overlap_operator_method_label}" == "KL_invert" ]]; then
+    preconditioner_param_names+=("PRECONDITIONER_SCALING_FACTOR")
+fi
 
 if [[ ${#preconditioner_param_names[@]} -gt 0 ]]; then
     # Normalize the user-supplied PRECONDITIONING value
@@ -617,8 +624,11 @@ for parameter in "${constant_parameters_names_array[@]}"; do
         parameter_value=$(match_configuration_label_to_file $parameter_value)
     fi
 
-    # Use sed to perform the replacement
-    sed -i "s@_${parameter}_@${parameter_value}@g" \
+    # Use sed to perform the replacement. The placeholder is anchored at word
+    # boundaries ("\b"; "_" is a word character) so that a placeholder that is
+    # a substring of a longer one, e.g. "_SCALING_FACTOR_" inside
+    # "_PRECONDITIONER_SCALING_FACTOR_", does not corrupt the longer one.
+    sed -i "s@\b_${parameter}_\b@${parameter_value}@g" \
                                         "$TEMPLATE_PARAMETERS_FILE_FULL_PATH" \
         || { 
             error_message="Could not pass ${parameter} value to template file";
