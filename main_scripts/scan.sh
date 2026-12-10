@@ -539,6 +539,8 @@ for index in "${LIST_OF_NON_ITERABLE_PARAMETERS_INDICES_TO_BE_PRINTED[@]}"; do
     else
         output_filename+=$(\
                 extract_lattice_dimensions_label_with_value $parameter_value)
+        # Separate it from the next label, as is done for every other one
+        output_filename+="_"
     fi
 done
 
