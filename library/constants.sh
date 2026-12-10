@@ -157,7 +157,8 @@ SCALING_FACTOR="1.0"
 # in the "KL" main programs (overlap-kl-pfrac), both generic and invert ("KL"
 # eigens does not use them). They are appended after the "KL"-specific ones,
 # so that the indices of the pre-existing generic "KL" iterable parameters are
-# unchanged.
+# unchanged. DEFLATION_LANCZOS_MAX_VECTORS and DEFLATION_K are also used by the
+# "Zolotarev" main programs, as part of their own specific parameters.
 # - LANCZOS_EPSILON, LANCZOS_MAX_ITERATIONS: shared with Chebyshev and
 #   Zolotarev; here they control the Lanczos pass that builds the deflation
 #   subspace ("Lanczos max iters" is read but unused by overlap-kl-pfrac).
@@ -224,17 +225,21 @@ ZOLOTAREV_SPECIFIC_ITERABLE_PARAMETERS_NAMES_ARRAY=(
         "ZOLOTAREV_ORDER" \
         "SOLVER_INNER_EPSILON" \
         "SOLVER_INNER_MAX_ITERATIONS" \
-        "SCALING_FACTOR" \
         "LANCZOS_EPSILON" \
         "LANCZOS_MAX_ITERATIONS" \
+        "DEFLATION_LANCZOS_MAX_VECTORS" \
+        "DEFLATION_K" \
         "DELTA_MIN" \
         "DELTA_MAX"
     )
 
 # Initialize Zolotarev-specific iterable parameters with default values
 ZOLOTAREV_ORDER="1"
-# NOTE: SCALING_FACTOR, LANCZOS_EPSILON, LANCZOS_MAX_ITERATIONS, DELTA_MIN, 
-# and DELTA_MAX are already initialized in the KL and Chebyshev sections above
+# NOTE: LANCZOS_EPSILON, LANCZOS_MAX_ITERATIONS, DEFLATION_LANCZOS_MAX_VECTORS,
+# DEFLATION_K, DELTA_MIN, and DELTA_MAX are already initialized in the
+# Chebyshev and KL deflation sections above. Unlike "KL", the "Zolotarev" main
+# programs have no scaling factor, and they do use "Lanczos max iters": it caps
+# the extreme-eigenvalue Lanczos run when DEFLATION_K is 0.
 
 # Construct various iterable parameters names arrays by combining the above
 

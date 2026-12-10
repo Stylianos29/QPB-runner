@@ -54,12 +54,14 @@ These are distinct from `LANCZOS_EPSILON` (default `1e-6`) and
 to the Chebyshev and Zolotarev operators, and to the Lanczos that builds the
 deflation subspace of the "KL" generic and invert main programs.
 
-The "KL" generic and invert main programs (overlap-kl-pfrac) deflate the low
-modes of the sign function, controlled by the following iterable parameters,
-which follow the other "KL"-specific ones (the "KL" eigens main program does not
-use them):
-- `LANCZOS_EPSILON`, `LANCZOS_MAX_ITERATIONS`: see above. The programs read
-  "Lanczos max iters" but do not use it.
+The "KL" generic and invert main programs (overlap-kl-pfrac) and the
+"Zolotarev" generic and invert main programs deflate the low modes of the sign
+function, controlled by the following iterable parameters. For "KL" they follow
+the other "KL"-specific ones (the "KL" eigens main program does not use them);
+for "Zolotarev" they sit right after `LANCZOS_MAX_ITERATIONS`:
+- `LANCZOS_EPSILON`, `LANCZOS_MAX_ITERATIONS`: see above. The "KL" programs
+  read "Lanczos max iters" but do not use it; the "Zolotarev" programs use it
+  to cap the extreme-eigenvalue Lanczos run when `DEFLATION_K` is `0`.
 - `DEFLATION_LANCZOS_MAX_VECTORS` (default `256`): the cap on the deflation
   Lanczos, all of whose vectors are kept in memory.
 - `DEFLATION_K` (default `0`, i.e. deflation off): the number of low modes of
@@ -75,6 +77,9 @@ parameters:
 The programs themselves require `DEFLATION_K` in `[0, 64]` and, when `DEFLATION_K`
 is positive, `DEFLATION_LANCZOS_MAX_VECTORS` in `[DEFLATION_K + 1, 1024]`;
 these bounds are not checked by `scan.sh`.
+
+The "Zolotarev" main programs have no scaling factor, so `SCALING_FACTOR` is
+not among their iterable parameters.
 
 In summary, the sections of `input.txt` include:
 1. **Environment Variables** – General paths and directories.
