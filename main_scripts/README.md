@@ -236,6 +236,25 @@ The shifts are not printed in the output filenames. The value actually used by
 each job is recorded both in the parameters file of that job, which is kept in
 the parameters files directory, and in the output log file of the main program.
 
+#### CONFIGURATION FILE FORMAT
+The `CONF_FORMAT` parameter sets the "Conf format" line of the parameters file:
+the file format of the gauge links configurations inside
+`GAUGE_LINKS_CONFIGURATIONS_DIRECTORY`. The accepted values are the ones qpb
+accepts:
+- `raw_32`: raw binary, single precision (the default).
+- `raw_64`: raw binary, double precision.
+- `ildg`: ILDG (LIME) files, e.g. MILC configurations converted to ILDG, or
+  PLEGMA configurations.
+
+The value is case-insensitive. Like `GAUGE_SHIFTS`, this parameter is set
+directly and is not part of the iterable parameters lists, since all the
+configurations of one directory share the same format. An input file that
+leaves it unset falls back to `raw_32`, the value that used to be hardcoded in
+the empty parameters files. For example:
+```
+CONF_FORMAT="ildg"
+```
+
 #### NON-ITERABLE PARAMETERS VALUES PRINTED IN OUTPUT FILENAMES
 Next you need to choose which of the non-iterable parameters you want them to be
 printed in the filename. It's suggested that OVERLAP_OPERATOR_METHOD and

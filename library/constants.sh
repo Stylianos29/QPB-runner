@@ -57,6 +57,17 @@ LATTICE_DIMENSIONS="48 24 24 24"
 DEFAULT_INVERT_GAUGE_SHIFTS="0 0 0 0"
 DEFAULT_NON_INVERT_GAUGE_SHIFTS="14 7 6 2"
 
+# GAUGE LINKS CONFIGURATION FILE FORMAT DEFAULT VALUE
+
+# "CONF_FORMAT" is set directly in the input file (like "GAUGE_SHIFTS") and is
+# deliberately kept out of the iterable parameters arrays: all the gauge links
+# configurations of one directory share the same file format. It fills the
+# "_CONF_FORMAT_" placeholder of the "Conf format" line of every empty
+# parameters file. The accepted values are the ones qpb accepts: "raw_32",
+# "raw_64", and "ildg". The default reproduces the value that used to be
+# hardcoded in the empty parameters files.
+DEFAULT_CONF_FORMAT="raw_32"
+
 # ITERABLE PARAMETERS
 
 # Common iterable parameters to all main programs

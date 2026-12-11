@@ -276,6 +276,30 @@ if ! is_valid_gauge_shifts "$GAUGE_SHIFTS"; then
 fi
 log "INFO" "Valid 'GAUGE_SHIFTS' value '${GAUGE_SHIFTS}' was passed."
 
+# SET AND CHECK GAUGE LINKS CONFIGURATION FILE FORMAT
+
+# NOTE: Like "GAUGE_SHIFTS", "CONF_FORMAT" is set directly in the input file and
+# is not part of the iterable parameters arrays. An input file predating its
+# introduction leaves it unset; fall back to the default, which is the value
+# that used to be hardcoded in the empty parameters files.
+if [ -z "${CONF_FORMAT}" ]; then
+    CONF_FORMAT="${DEFAULT_CONF_FORMAT}"
+    log "WARNING" "'CONF_FORMAT' was left unset; defaulting to "\
+"'${CONF_FORMAT}'."
+fi
+# qpb compares the value case-sensitively, so pass it on in lowercase
+CONF_FORMAT="${CONF_FORMAT,,}"
+case "${CONF_FORMAT}" in
+    raw_32|raw_64|ildg) ;;
+    *)
+        ERROR_MESSAGE="Invalid 'CONF_FORMAT' value '${CONF_FORMAT}'. Must be "
+        ERROR_MESSAGE+="'raw_32', 'raw_64', or 'ildg' (case-insensitive)."
+        termination_output "${ERROR_MESSAGE}"
+        exit 1
+        ;;
+esac
+log "INFO" "Valid 'CONF_FORMAT' value '${CONF_FORMAT}' was passed."
+
 # ESTABLISH VARYING ITERABLE PARAMETERS SET OF VALUES
 
 # Before checking the validity of the VARYING_PARAMETERS_INDICES_LIST array,
@@ -646,6 +670,10 @@ if [[ "${MAIN_PROGRAM_TYPE}" == "invert" ]]; then
         || { error_message="Could not pass OUTER_SOLVER value to template";
              termination_output "$error_message"; exit 1; }
 fi
+
+# Replace _CONF_FORMAT_ placeholder (all main programs)
+replace_string_in_file "$TEMPLATE_PARAMETERS_FILE_FULL_PATH" "_CONF_FORMAT_" \
+                        "${CONF_FORMAT}" || { echo "Exiting..."; exit 1; }
 
 # Replace _PRECONDITIONING_ placeholder (invert programs that support it)
 if [[ "${overlap_operator_method_label}" == "KL_invert" \
