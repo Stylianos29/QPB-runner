@@ -74,6 +74,13 @@ parameters:
   Setting or varying it enables preconditioning, like the other preconditioner
   parameters.
 
+The "KL" and "Zolotarev" invert main programs then end with:
+- `NUMBER_OF_SPINORS` (default `12`, the full propagator): in propagator mode,
+  solve only the first N of the 12 spin-colour point sources, ordered
+  spin-major (s = spin*3 + colour). It must be an integer in `[1, 12]`, which
+  `scan.sh` checks. Like any iterable parameter it can be kept constant or
+  varied, e.g. over the range 1 to 12.
+
 The programs themselves require `DEFLATION_K` in `[0, 64]` and, when `DEFLATION_K`
 is positive, `DEFLATION_LANCZOS_MAX_VECTORS` in `[DEFLATION_K + 1, 1024]`;
 these bounds are not checked by `scan.sh`.

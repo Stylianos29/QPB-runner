@@ -1122,6 +1122,48 @@ is_non_negative_float() {
 }
 
 
+is_valid_number_of_spinors() {
+:   '
+    is_valid_number_of_spinors() - Check if a value is a valid number of spinors
+
+    This function takes a single input value and checks if it is a valid
+    number of spinors, namely the number of the 12 spin-colour point sources
+    solved by an "invert" main program in propagator mode. It must be an
+    integer between 1 and 12, inclusive, the range the main programs accept.
+
+    Usage:
+    if is_valid_number_of_spinors number_of_spinors; then
+        echo "Value is a valid number of spinors"
+    else
+        echo "Value is not a valid number of spinors"
+    fi
+
+    Parameters:
+    number_of_spinors: The value to be checked. This can be any string.
+
+    Returns:
+    0 if the value is a valid number of spinors, otherwise 1.
+
+    Example:
+    is_valid_number_of_spinors 1     # returns 0 (true)
+    is_valid_number_of_spinors 12    # returns 0 (true)
+    is_valid_number_of_spinors 0     # returns 1 (false)
+    is_valid_number_of_spinors 13    # returns 1 (false)
+    is_valid_number_of_spinors 3.0   # returns 1 (false)
+    is_valid_number_of_spinors abc   # returns 1 (false)
+    '
+
+    local number_of_spinors="$1"
+
+    if is_integer "$number_of_spinors" && [ "$number_of_spinors" -ge 1 ] \
+                                    && [ "$number_of_spinors" -le 12 ]; then
+        return 0  # Return 0 (success) if the value is a valid number of spinors
+    else
+        return 1  # Return 1 (failure) if it is not a valid number of spinors
+    fi
+}
+
+
 is_valid_rho_value() {
 :   '
     is_valid_rho_value() - Check if a value is a valid rho value

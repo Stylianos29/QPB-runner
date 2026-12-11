@@ -106,6 +106,19 @@ test_is_non_negative_float() {
 }
 
 
+test_is_valid_number_of_spinors() {
+
+    local test_input_list=(-1 0 1 6 12 13 3.0 "test" "")
+    local expected_output_list=("False" "False" "True" "True" "True" "False" \
+                                                "False" "False" "False")
+
+    local test_function_name="is_valid_number_of_spinors"
+
+    assert_multiple_validation_function_cases $test_function_name \
+                                            test_input_list expected_output_list
+}
+
+
 test_is_valid_rho_value() {
 
     local test_input_list=(-2.0 0 0.0 2 2.0 6 6.0 0.5 1.5 "test" 1e-1 1e1 -1e-2)
