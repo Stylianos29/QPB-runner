@@ -293,6 +293,15 @@ Overall outer loop values, only if a 3nd index was stated, ignored if not
 OVERALL_OUTER_LOOP_VARYING_PARAMETER_SET_OF_VALUES=
 ```
 
+For the gauge links configuration label (index 0), a range "[start end step]"
+selects configurations by their 1-based position in the alphabetically sorted
+listing of `GAUGE_LINKS_CONFIGURATIONS_DIRECTORY`, end included; e.g. "[1 5 2]"
+selects the 1st, 3rd, and 5th files. If the range reaches beyond the last file,
+it is cut at the last file with a warning, so that with 12 files "[1 20 1]"
+selects all 12 of them; "[1 1000 1]" is thus a way to select every
+configuration. A range that selects no files at all (e.g. one that starts beyond
+the last file) stops `scan.sh` with an error.
+
 #### CONSTANT ITERABLE PARAMETERS WITH VALUES DIFFERENT THAN THE DEFAULT ONES
 
 Next you need to choose values for the (iterable) parameters you chose to keep

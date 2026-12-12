@@ -362,9 +362,18 @@ for list_index in "${!VARYING_PARAMETERS_INDICES_LIST[@]}"; do
         range_of_values_function="${generators_dict[$varying_parameter_name]}"
         # Generate parameter values for the specified range using this function
         # TODO: Way too convoluted. I should untangle these functions
+        # NOTE: The generator reports its own errors; stop if it fails
         parameter_range_of_values_string=$(parameter_range_of_values_generator \
                             "$range_of_values_function"\
-                                "$varying_parameter_set_of_values_array_name")
+                                "$varying_parameter_set_of_values_array_name") \
+                                                                    || exit 1
+        if [ -z "$parameter_range_of_values_string" ]; then
+            error_message="The range passed to "
+            error_message+="'${varying_parameter_set_of_values_array_name}' "
+            error_message+="generated no values."
+            termination_output "${error_message}"
+            exit 1
+        fi
         # Change value of the "<>_VARYING_PARAMETER_SET_OF_VALUES" variable to
         # the generated set of values
         declare -n array_to_modify="$varying_parameter_set_of_values_array_name"
@@ -647,7 +656,10 @@ for parameter in "${constant_parameters_names_array[@]}"; do
         # configuration file full path, and not a string containing
         # "GAUGE_LINKS_CONFIGURATION_LABEL" as might be expected
         parameter="GAUGE_LINKS_CONFIGURATION_FILE_FULL_PATH"
-        parameter_value=$(match_configuration_label_to_file $parameter_value)
+        # On failure the output is the error message itself
+        parameter_value=$(match_configuration_label_to_file \
+                                                        "$parameter_value") \
+            || { termination_output "$parameter_value"; exit 1; }
     fi
 
     # Use sed to perform the replacement. The placeholder is anchored at word
@@ -823,8 +835,10 @@ for overall_outer_loop_varying_parameter_value in \
                        # this job needs it
                        current_gauge_links_configuration_label="$parameter_value"
                        parameter_name="GAUGE_LINKS_CONFIGURATION_FILE_FULL_PATH"
+                        # On failure the output is the error message itself
                         parameter_value=$(match_configuration_label_to_file \
-                                                            "$parameter_value")
+                                                            "$parameter_value") \
+                            || { termination_output "$parameter_value"; exit 1; }
                     fi
                     replace_string_in_file "$filled_parameters_file_full_path" \
                                 "_${parameter_name}_" "$parameter_value" \

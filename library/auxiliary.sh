@@ -358,23 +358,27 @@ range_of_gauge_configurations_file_paths_generator() {
     Function: range_of_gauge_configurations_file_paths_generator
 
     Description:
-    Generates an array of file paths from a directory based on the order of 
-    appearance in the directory, using a specified range of indices.
+    Generates the configuration labels of a range of gauge links configuration
+    files, selected by their 1-based positions in the alphabetically sorted
+    listing of the "GAUGE_LINKS_CONFIGURATIONS_DIRECTORY" directory.
     
     Usage: range_of_gauge_configurations_file_paths_generator <start> <end> <step>
     Arguments:
-    * start: The starting index (1-based) of the range.
-    * end: The ending index (1-based) of the range.
-    * step: The step value between indices (positive or negative).
+    * start: The starting position (1-based) of the range.
+    * end: The ending position (1-based) of the range, inclusive.
+    * step: The step between positions (positive or negative, not zero).
     Output:
-    An array of file paths corresponding to the specified range of indices.
+    The configuration labels of the selected files, separated by spaces.
     Notes:
-    - The function assumes that files in the directory are sorted in the 
-        desired order of appearance.
-    - The function checks for valid input arguments and ensures they are within 
-        the bounds of the number of files in the directory.
-    - If no files or multiple files are found at a specific index, an error 
-        message is printed and the function returns 1.
+    - The upper bound of the range (end for a positive step, start for a
+        negative one) is clamped to the number of files in the directory, with
+        a warning, so that e.g. "[1 20 1]" with 12 files selects positions
+        1 to 12.
+    - It is an error, reported through "termination_output" with a return
+        value of 1 and no output, if: the step is zero; any argument is not an
+        integer; the lower bound is below 1 or beyond the number of files; the
+        step points away from the end; the directory has no files; or a
+        selected file yields no configuration label.
     - The directory is specified by the global variable 
         "GAUGE_LINKS_CONFIGURATIONS_DIRECTORY".
     '
@@ -382,45 +386,92 @@ range_of_gauge_configurations_file_paths_generator() {
     local start="$1"
     local end="$2"
     local step="$3"
+    local error_message
+
+    # Check that all three arguments are integers
+    if ! is_integer "$start" || ! is_integer "$end" || ! is_integer "$step"
+    then
+        error_message="Gauge links configurations range '[$start $end $step]' "
+        error_message+="must consist of integer positions."
+        termination_output "$error_message"
+        return 1
+    fi
 
     # Check if step is zero
     if [ "$step" -eq 0 ]; then
-        echo "Step cannot be zero."
+        termination_output "Gauge links configurations range step cannot be "\
+"zero."
+        return 1
+    fi
+
+    # Check that the step points from start towards end
+    if { [ "$step" -gt 0 ] && [ "$start" -gt "$end" ]; } \
+                        || { [ "$step" -lt 0 ] && [ "$start" -lt "$end" ]; }; then
+        error_message="Gauge links configurations range '[$start $end $step]' "
+        error_message+="is empty: its step points away from its end."
+        termination_output "$error_message"
         return 1
     fi
 
     # Use the global directory variable
     local directory="$GAUGE_LINKS_CONFIGURATIONS_DIRECTORY"
 
-    # Get the list of files in the directory
-    local files=("$directory"/*)
+    # Get the list of files in the directory (empty if there are none)
+    local files=()
+    local entry
+    for entry in "$directory"/*; do
+        [ -e "$entry" ] && files+=("$entry")
+    done
     local num_files=${#files[@]}
-
-    # Check if start and end are within the bounds of the number of files
-    if [ "$start" -lt 1 ] || [ "$start" -gt "$num_files" ] || [ "$end" -lt 1 ]\
-     || [ "$end" -gt "$num_files" ]; then
-        echo "Start and end indices must be within the range of the number of"\
-        "files in the directory."
+    if [ "$num_files" -eq 0 ]; then
+        termination_output "No files found in the gauge links configurations "\
+"directory '$directory'."
         return 1
     fi
 
-    local range=()
-    local index
+    # The lower and upper bounds of the range, whatever the step direction
+    local lower=$(( start < end ? start : end ))
+    local upper=$(( start > end ? start : end ))
 
-    # Generate the range of file paths
-    if [ "$step" -gt 0 ]; then
-        for ((index = start - 1; index < end; index += step)); do
-            range+=($(extract_configuration_label_from_file "${files[index]}"))
-            # range+=("${files[index]}")
-        done
-    else
-        for ((index = start - 1; index >= end - 1; index += step)); do
-            range+=($(extract_configuration_label_from_file "${files[index]}"))
-            # range+=("${files[index]}")
-        done
+    # The lower bound must select an existing file
+    if [ "$lower" -lt 1 ] || [ "$lower" -gt "$num_files" ]; then
+        error_message="Gauge links configurations range '[$start $end $step]' "
+        error_message+="selects no files: its positions must start between 1 "
+        error_message+="and the number of files, $num_files."
+        termination_output "$error_message"
+        return 1
     fi
 
-    # Print the range of file paths
+    # Clamp the upper bound to the number of files, with a warning
+    if [ "$upper" -gt "$num_files" ]; then
+        local warning_message="Gauge links configurations range "
+        warning_message+="'[$start $end $step]' reaches position $upper, but "
+        warning_message+="there are only $num_files files; positions up to "
+        warning_message+="$num_files are used instead."
+        echo "WARNING: $warning_message" >&2
+        if [ -n "$LOG_FILE_PATH" ]; then
+            log "WARNING" "$warning_message"
+        fi
+        if [ "$step" -gt 0 ]; then
+            end="$num_files"
+        else
+            start="$num_files"
+        fi
+    fi
+
+    local range=()
+    local index label
+
+    # Generate the range of configuration labels
+    for ((index = start - 1; \
+        (step > 0 && index <= end - 1) || (step < 0 && index >= end - 1); \
+                                                        index += step)); do
+        label=$(extract_configuration_label_from_file "${files[index]}") \
+                                                                    || return 1
+        range+=("$label")
+    done
+
+    # Print the range of configuration labels
     echo "${range[@]}"
 }
 
@@ -559,8 +610,11 @@ parameter_range_of_values_generator() {
     # Extract start, end, and step from the range_string
     IFS=' ' read -r start end step <<< "${range_string}"
 
-    # Call the helper function with start, end, and step arguments
-    output_array=($("$helper_function" "$start" "$end" "$step"))
+    # Call the helper function with start, end, and step arguments, passing
+    # on its failure; its error message has already been reported
+    local output
+    output=$("$helper_function" "$start" "$end" "$step") || return 1
+    output_array=($output)
 
     # Print each value in the output_array
     echo "${output_array[@]}"
@@ -704,45 +758,6 @@ general_range_of_values_generator() {
     fi
 
     echo $(trim_whitespace "$range")
-}
-
-
-parameter_range_of_values_generator() {
-    :   '
-    Description:
-    Generates a range of parameter values using the specified helper function.
-    Assumes the validity of the range string format "[start end step]".
-
-    Parameters:
-    1. helper_function: The name of the function that generates the parameter 
-    range.
-    2. range_variable_name: The name of the variable that holds the range string
-    in the format "[start end step]".
-
-    Output:
-    Prints the generated range of values as output from the helper function.
-
-    Example:
-    parameter_range_of_values_generator parameter_range_generator "INNER_LOOP_VARYING_PARAMETER_SET_OF_VALUES"
-    '
-
-    local helper_function="$1"
-    local range_variable_name="$2"
-
-    # Create a name reference to the range variable
-    declare -n range_string="$range_variable_name"
-
-    # Remove square brackets from range_string and extract start, end, and step
-    range_string="${range_string//[\[\]]/}"
-    
-    # Extract start, end, and step from the range_string
-    IFS=' ' read -r start end step <<< "${range_string}"
-
-    # Call the helper function with start, end, and step arguments
-    output_array=($("$helper_function" "$start" "$end" "$step"))
-
-    # Print each value in the output_array
-    echo "${output_array[@]}"
 }
 
 
