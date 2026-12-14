@@ -1,11 +1,44 @@
 #!/bin/bash
 
-# TODO: Write description
-######################################################################
-# scan.sh - Script for 
+################################################################################
+# scan.sh - Script for submitting a parameter scan of a qpb main program as a
+# set of SLURM jobs.
 #
+# The script is copied by "setup.sh" into a directory next to the main
+# program's executable, together with "input.txt", "run.sh" and the empty
+# parameters file "_params.ini_" of that main program. It is meant to be run
+# from that directory, after "input.txt" has been filled in:
 #
-######################################################################
+#   ./scan.sh [-r|--remove] [-h|--help]
+#
+# Using the settings of "input.txt", the script:
+#   1. Validates the paths of the main program's executable, the empty
+#      parameters file, the gauge links configurations directory and, for
+#      "invert" main programs, the solution files directory. The parameters
+#      files and log files directories are created if they do not exist.
+#   2. Derives the parameters that follow from the paths: the overlap operator
+#      method and main program type from the script's own directory path, and
+#      the QCD beta value and lattice dimensions from the gauge links
+#      configurations directory path.
+#   3. Builds the set of values of each of the up to 3 varying iterable
+#      parameters, from either an explicit array or a "[start end step]"
+#      range, and applies the updated values of the constant ones.
+#   4. Fills a template parameters file with every constant value, and then,
+#      for each combination of the varying values (3 nested loops), fills a
+#      copy of it with the varying values and submits it as a job with sbatch,
+#      through the job script "run.sh".
+#
+# The output filenames, which are shared by the parameters files, the job log
+# files and the solution files, are built from the labels and values of the
+# parameters requested to be printed, followed by those of the varying ones.
+#
+# Options:
+#   -r, --remove  Delete every file already in the parameters files and log
+#                 files directories before generating the new ones.
+#   -h, --help    Print this usage message and exit.
+#
+# A log of the execution is written to "scan_log.txt" in the current directory.
+################################################################################
 
 
 ############################ ENVIRONMENT VARIABLES #############################
@@ -18,16 +51,36 @@
 
 # COMMAND-LINE ARGUMENTS CHECKS
 
-# TODO: Add a --usage flag and change -d flag to -r flag for "remove"
+usage() {
+    cat <<EOF
+Usage: $(basename "$0") [-r|--remove] [-h|--help]
+
+Submit a parameter scan of the main program as SLURM jobs, according to the
+settings of "input.txt" in the current directory.
+
+Options:
+  -r, --remove  Delete every file already in the parameters files and log
+                files directories before generating the new ones.
+  -h, --help    Print this usage message and exit.
+EOF
+}
+
 delete_existing_files="False" # Initialize
-# Parse command-line arguments
+# Parse command-line arguments.
+# NOTE: "-d"/"--delete" are the former names of "-r"/"--remove", still
+# accepted so that existing habits and wrapper scripts keep working.
 while [[ "$#" -gt 0 ]]; do
     case "$1" in
-        -d|--delete)
+        -r|--remove|-d|--delete)
             delete_existing_files="True"
             ;;
+        -h|--help|--usage)
+            usage
+            exit 0
+            ;;
         *)
-            echo "Unknown option: $1"
+            echo "Unknown option: $1" >&2
+            usage >&2
             exit 1
             ;;
     esac
@@ -171,6 +224,16 @@ elif [[ "$delete_existing_files" == "True" ]]; then
     fi
 fi
 log "INFO" "Main program's executable log files directory path is valid."
+
+# CHECK JOB SCRIPT PATH
+
+# NOTE: "run.sh", the script submitted with sbatch for every job, is placed by
+# "setup.sh" in this script's directory
+JOB_SCRIPT_PATH="./run.sh"
+error_message="Invalid job script path '${JOB_SCRIPT_PATH}'."
+check_if_file_exists "$JOB_SCRIPT_PATH" "$error_message" || exit 1
+JOB_SCRIPT_FULL_PATH=$(realpath "$JOB_SCRIPT_PATH")
+log "INFO" "Job script path '${JOB_SCRIPT_FULL_PATH}' is valid."
 
 # CHECK BINARY SOLUTION FILES DIRECTORY PATH
 
@@ -321,11 +384,6 @@ validate_indices_array VARYING_PARAMETERS_INDICES_LIST \
         iterable_parameters_names_array || { echo "Exiting..."; exit 1; }
 log "INFO" "Valid elements passed to 'VARYING_PARAMETERS_INDICES_LIST' array."
 
-# Create a shorter reference to the range generator functions dictionary 
-# for convenience
-declare -n \
-generators_dict="MODIFIABLE_PARAMETERS_RANGE_OF_VALUES_GENERATORS_DICTIONARY"
-
 # Check values passed to those "<>_VARYING_PARAMETER_SET_OF_VALUES" variables
 # among the three that correspond to the VARYING_PARAMETERS_INDICES_LIST values
 varying_iterable_parameters_names_array=() # Create array for later use
@@ -358,14 +416,11 @@ for list_index in "${!VARYING_PARAMETERS_INDICES_LIST[@]}"; do
         log_message="A range of values was requested to populate the "
         log_message+="'${varying_parameter_set_of_values_array_name}' array."
         log "INFO" "$log_message"
-        # If a range was requested, then choose range of values generator
-        range_of_values_function="${generators_dict[$varying_parameter_name]}"
-        # Generate parameter values for the specified range using this function
-        # TODO: Way too convoluted. I should untangle these functions
-        # NOTE: The generator reports its own errors; stop if it fails
-        parameter_range_of_values_string=$(parameter_range_of_values_generator \
-                            "$range_of_values_function"\
-                                "$varying_parameter_set_of_values_array_name") \
+        # Generate the values with the range generator of this parameter
+        # NOTE: Any error has already been reported; stop if it fails
+        parameter_range_of_values_string=$(generate_parameter_range_of_values \
+                            "$varying_parameter_name" \
+                            "${!varying_parameter_set_of_values_array_name}") \
                                                                     || exit 1
         if [ -z "$parameter_range_of_values_string" ]; then
             error_message="The range passed to "
@@ -539,16 +594,45 @@ compare_no_common_elements VARYING_PARAMETERS_INDICES_LIST \
 log "INFO" "Passed elements to "\
 "'LIST_OF_CONSTANT_ITERABLE_PARAMETERS_INDICES_TO_BE_PRINTED' array are valid."
 
-# TODO: Check if requested configuration files exist
-# Check if "GAUGE_LINKS_CONFIGURATION_LABEL" parameter is null
-if [ "$GAUGE_LINKS_CONFIGURATION_LABEL" == "0000000" ]; then
-    # If null then set "GAUGE_LINKS_CONFIGURATION_FILE_FULL_PATH" to full path
-    # of the very first file inside the "GAUGE_LINKS_CONFIGURATIONS_DIRECTORY"
+# CHECK REQUESTED GAUGE LINKS CONFIGURATION FILES
+
+# NOTE: The configuration files of a varying "GAUGE_LINKS_CONFIGURATION_LABEL"
+# have already been checked above: a range is generated from the existing files
+# and every element of an explicit set must match exactly one file. What
+# remains is the constant configuration label, resolved here once, before any
+# parameters file is written.
+if [[ ! " ${varying_iterable_parameters_names_array[*]} " \
+                            == *" GAUGE_LINKS_CONFIGURATION_LABEL "* ]]; then
+    # The default "0000000" label stands for the first file in the
+    # alphabetically sorted listing of the configurations directory, the same
+    # listing that the positions of a configurations range refer to
+    if [ "$GAUGE_LINKS_CONFIGURATION_LABEL" == "0000000" ]; then
+        GAUGE_LINKS_CONFIGURATION_FILE_FULL_PATH=""
+        for configuration_file in "$GAUGE_LINKS_CONFIGURATIONS_DIRECTORY"/*; do
+            if [ -f "$configuration_file" ]; then
+                GAUGE_LINKS_CONFIGURATION_FILE_FULL_PATH="$configuration_file"
+                break
+            fi
+        done
+        if [ -z "$GAUGE_LINKS_CONFIGURATION_FILE_FULL_PATH" ]; then
+            error_message="No gauge links configuration files found in "
+            error_message+="'${GAUGE_LINKS_CONFIGURATIONS_DIRECTORY}'."
+            termination_output "$error_message"
+            exit 1
+        fi
+        GAUGE_LINKS_CONFIGURATION_LABEL=$(\
+                extract_configuration_label_from_file \
+                    "$GAUGE_LINKS_CONFIGURATION_FILE_FULL_PATH") || exit 1
+        log "INFO" "No configuration label was requested; the first file, "\
+"with label '${GAUGE_LINKS_CONFIGURATION_LABEL}', will be used."
+    fi
+    # On failure the output is the error message itself
     GAUGE_LINKS_CONFIGURATION_FILE_FULL_PATH=$(\
-            find "$GAUGE_LINKS_CONFIGURATIONS_DIRECTORY" -type f | head -n 1)
-    # And extract its label for possible later use
-    GAUGE_LINKS_CONFIGURATION_LABEL=$(extract_configuration_label_from_file \
-                                    "$GAUGE_LINKS_CONFIGURATION_FILE_FULL_PATH")
+        match_configuration_label_to_file "$GAUGE_LINKS_CONFIGURATION_LABEL") \
+        || { termination_output "$GAUGE_LINKS_CONFIGURATION_FILE_FULL_PATH";
+                                                                    exit 1; }
+    log "INFO" "Gauge links configuration file "\
+"'${GAUGE_LINKS_CONFIGURATION_FILE_FULL_PATH}' exists."
 fi
 
 ############################ TEMPLATE CONSTRUCTION #############################
@@ -615,33 +699,29 @@ log "INFO" "Parameters files template constructed."
 constant_parameters_names_array=("${NON_ITERABLE_PARAMETERS_NAMES_ARRAY[@]}" \
                                         "${iterable_parameters_names_array[@]}")
 
-# Exclude varying iterable parameters names
+# The varying iterable parameters are filled in per job, not in the template
+excluded_parameters_names_array=("${varying_iterable_parameters_names_array[@]}")
+
+# NOTE: In the case of the "Bare" overlap operator method, if either "BARE_MASS"
+# or "KAPPA_VALUE" is selected as a varying parameter, the other is derived from
+# it per job, so it must be excluded from the constant parameters as well.
+if [ "$OVERLAP_OPERATOR_METHOD" == "Bare" ]; then
+    if [[ " ${varying_iterable_parameters_names_array[*]} " \
+                                                == *" BARE_MASS "* ]]; then
+        excluded_parameters_names_array+=("KAPPA_VALUE")
+    elif [[ " ${varying_iterable_parameters_names_array[*]} " \
+                                                == *" KAPPA_VALUE "* ]]; then
+        excluded_parameters_names_array+=("BARE_MASS")
+    fi
+fi
+
 temp_array=()
 for element in "${constant_parameters_names_array[@]}"; do
-    # Check if element is not in "varying_iterable_parameters_names_array" array
-    if [[ ! " ${varying_iterable_parameters_names_array[@]} " =~ " $element " ]];
-    then
+    if [[ " ${excluded_parameters_names_array[*]} " != *" $element "* ]]; then
         temp_array+=("$element")
     fi
 done
 constant_parameters_names_array=("${temp_array[@]}")
-
-# NOTE: In the case of the "Bare" overlap operator method, if either "BARE_MASS"
-# or "KAPPA_VALUE" is selected as a varying parameter, the other must be excluded
-# from the "constant_parameters_names_array" to maintain consistency.
-if [ $OVERLAP_OPERATOR_METHOD == "Bare" ]; then
-    if [[ " ${varying_iterable_parameters_names_array[*]} " == *" BARE_MASS "* ]]; then
-    echo "I'm in!"
-    echo "${constant_parameters_names_array[@]}"
-        # Exclude "KAPPA_VALUE" from "constant_parameters_names_array"
-        constant_parameters_names_array=("${constant_parameters_names_array[@]/KAPPA_VALUE}")
-    echo "${constant_parameters_names_array[@]}"
-
-    elif [[ " ${varying_iterable_parameters_names_array[*]} " == *" KAPPA_VALUE "* ]]; then
-        # Exclude "BARE_MASS" from "varying_iterable_parameters_names_array"
-        constant_parameters_names_array=("${constant_parameters_names_array[@]/BARE_MASS}")
-    fi
-fi
 
 # PARTIALLY FILL UP TEMPLATE PARAMETERS FILE
 
@@ -656,10 +736,8 @@ for parameter in "${constant_parameters_names_array[@]}"; do
         # configuration file full path, and not a string containing
         # "GAUGE_LINKS_CONFIGURATION_LABEL" as might be expected
         parameter="GAUGE_LINKS_CONFIGURATION_FILE_FULL_PATH"
-        # On failure the output is the error message itself
-        parameter_value=$(match_configuration_label_to_file \
-                                                        "$parameter_value") \
-            || { termination_output "$parameter_value"; exit 1; }
+        # Resolved and checked earlier
+        parameter_value="$GAUGE_LINKS_CONFIGURATION_FILE_FULL_PATH"
     fi
 
     # Use sed to perform the replacement. The placeholder is anchored at word
@@ -716,18 +794,6 @@ log "INFO" "Parameters files template was partially filled."
 ############################### JOBS SUBMISSION ################################
 
 echo -e "\n\t\t** JOBS SUBMISSION **\n" >> "$LOG_FILE_PATH"
-
-# CONSTRUCT PATH TO GENERIC JOB SUBMISSIONS SCRIPT
-
-# TODO: Extract from input file
-GENERIC_SCRIPT_SCRIPT_PATH="./run.sh"
-GENERIC_SCRIPT_SCRIPT_FULL_PATH=$(realpath $GENERIC_SCRIPT_SCRIPT_PATH)
-if [ ! -f "$GENERIC_SCRIPT_SCRIPT_FULL_PATH" ]; then
-    error_message="Invalid path to generic job submissions script.";
-    termination_output "$error_message";
-    exit 1;
-fi
-log "INFO" "Parameters files template was partially filled."
 
 # CHECK SBATCH OPTIONS
 
@@ -910,7 +976,7 @@ for overall_outer_loop_varying_parameter_value in \
             fi
 
             # Submit job
-            sbatch ${SBATCH_OPTIONS} ${GENERIC_SCRIPT_SCRIPT_FULL_PATH} \
+            sbatch ${SBATCH_OPTIONS} ${JOB_SCRIPT_FULL_PATH} \
                                         ${NUMBER_OF_TASKS} \
                                         ${MAIN_PROGRAM_EXECUTABLE} \
                                         ${MPI_GEOMETRY} \

@@ -511,9 +511,8 @@ constant_parameters_update() {
     constant_parameters_update LIST_OF_UPDATED_CONSTANT_VALUES
 
     Notes:
-    - This function also handles special updates for
-    "GAUGE_LINKS_CONFIGURATION_LABEL" by calling an external function to match
-    the configuration label to the file.
+    - An updated "GAUGE_LINKS_CONFIGURATION_LABEL" is only assigned here; it
+      is matched to its configuration file, and checked, by the caller.
     - Indirect referencing is used with `eval` to dynamically update constants.
     - Simultaneous updating of "BARE_MASS" and "KAPPA_VALUE" is not allowed.
       If both are present in the updates, the function prints an error and 
@@ -523,9 +522,6 @@ constant_parameters_update() {
     local list_of_updated_constant_values_name="$1" # Name of the array
     # Array reference
     local -n list_of_updated_constant_values="$list_of_updated_constant_values_name"
-
-    # Temporary variable to store the updated file path
-    local updated_file_path
 
     # Track if either BARE_MASS or KAPPA_VALUE has been updated
     local bare_mass_updated=false
@@ -537,18 +533,6 @@ constant_parameters_update() {
         IFS='=' read -r key value <<< "$item"
         
         eval "$key='$value'"
-
-        # Check if the key is GAUGE_LINKS_CONFIGURATION_LABEL
-        if [[ "$key" == "GAUGE_LINKS_CONFIGURATION_LABEL" ]]; then
-            # Attempt to update GAUGE_LINKS_CONFIGURATION_FILE_FULL_PATH
-            updated_file_path=$(match_configuration_label_to_file "$value")
-            if [ $? -ne 0 ]; then
-                warning_message="Invalid configuration label '$value' ignored."
-                log "WARNING" "$warning_message"
-                continue  # Skip updating this key if there was an error
-            fi
-            eval "GAUGE_LINKS_CONFIGURATION_FILE_FULL_PATH='$updated_file_path'"
-        fi
 
         # Check for BARE_MASS and KAPPA_VALUE updates
         if [[ "$key" == "BARE_MASS" ]]; then
@@ -579,45 +563,53 @@ constant_parameters_update() {
 }
 
 
-parameter_range_of_values_generator() {
-    :   '
+generate_parameter_range_of_values() {
+:   '
+    Function: generate_parameter_range_of_values
+
     Description:
-    Generates a range of parameter values using the specified helper function.
-    Assumes the validity of the range string format "[start end step]".
+    Generates the set of values of an iterable parameter from a range string
+    "[start end step]", using the range generator function that the
+    "MODIFIABLE_PARAMETERS_RANGE_OF_VALUES_GENERATORS_DICTIONARY" assigns to
+    that parameter.
 
     Parameters:
-    1. helper_function: The name of the function that generates the parameter 
-    range.
-    2. range_variable_name: The name of the variable that holds the range string
-    in the format "[start end step]".
+    1. parameter_name: The name of the iterable parameter, e.g. "BARE_MASS".
+    2. range_string: The range, in the format "[start end step]", as checked
+        by "is_range_string".
 
     Output:
-    Prints the generated range of values as output from the helper function.
+    The generated values, separated by spaces.
+
+    Returns:
+    0 on success. 1, with no output, if the parameter has no range generator or
+    the generator fails; the error is reported through "termination_output",
+    by the generator itself where it does so.
 
     Example:
-    parameter_range_of_values_generator parameter_range_generator "INNER_LOOP_VARYING_PARAMETER_SET_OF_VALUES"
+    values=$(generate_parameter_range_of_values "BARE_MASS" "[0.1 0.3 0.1]")
+    # values is "0.1 0.2 0.3"
     '
 
-    local helper_function="$1"
-    local range_variable_name="$2"
+    local parameter_name="$1"
+    local range_string="$2"
 
-    # Create a name reference to the range variable
-    declare -n range_string="$range_variable_name"
+    local generator="${MODIFIABLE_PARAMETERS_RANGE_OF_VALUES_GENERATORS_DICTIONARY[$parameter_name]}"
+    if [ -z "$generator" ]; then
+        termination_output "No range of values generator is defined for "\
+"'${parameter_name}'; pass an explicit set of values instead."
+        return 1
+    fi
 
-    # Remove square brackets from range_string and extract start, end, and step
-    range_string="${range_string//[\[\]]/}"
-    
-    # Extract start, end, and step from the range_string
-    IFS=' ' read -r start end step <<< "${range_string}"
+    # Strip the square brackets and split into start, end, and step
+    local start end step
+    read -r start end step <<< "${range_string//[\[\]]/}"
 
-    # Call the helper function with start, end, and step arguments, passing
-    # on its failure; its error message has already been reported
     local output
-    output=$("$helper_function" "$start" "$end" "$step") || return 1
-    output_array=($output)
+    output=$("$generator" "$start" "$end" "$step") || return 1
 
-    # Print each value in the output_array
-    echo "${output_array[@]}"
+    # Normalize the whitespace between the values
+    echo $output
 }
 
 
@@ -698,6 +690,11 @@ general_range_of_values_generator() {
     local range=()
     local is_exponential=FALSE
 
+    if awk -v step="$step" 'BEGIN { exit !(step + 0 == 0) }'; then
+        termination_output "Range '[$start $end $step]' step cannot be zero."
+        return 1
+    fi
+
     # Check if any of the arguments are in exponential form
     if [[ "$start" == *[eE]* || "$end" == *[eE]* || "$step" == *[eE]* ]]; then
         is_exponential=TRUE
@@ -731,8 +728,12 @@ general_range_of_values_generator() {
                             end="$end" -v step="$step" -v precision="$precision" '
         BEGIN {
             format = "%." precision "f"
-            for (i = start; (step > 0 ? i <= end : i >= end); i += step) {
-                printf format " ", i
+            # Count the steps instead of accumulating them: repeated floating
+            # point additions overshoot the end, e.g. 0.1 + 0.1 + 0.1 > 0.3,
+            # which would drop the end value of an inclusive range
+            n = int((end - start) / step + 1e-9)
+            for (k = 0; k <= n; k++) {
+                printf format " ", start + k * step
             }
         }')
 
@@ -784,7 +785,9 @@ exponential_range_of_values_generator() {
       Output: "1e+01 1e+02 1e+03"
 
     Returns:
-      0 on success, 1 on failure (e.g., if input format is incorrect).
+      0 on success, 1 on failure, reported through "termination_output": an
+      input not of the form "1e{exponent}", a zero step exponent, or a step
+      exponent pointing away from the end.
     '
 
     # Helper function to validate and extract exponent from "1e{exponent}" form
@@ -799,13 +802,32 @@ exponential_range_of_values_generator() {
 
     # Extract exponents or return 1 if any argument is invalid
     local start_exponent end_exponent step_exponent
-    start_exponent=$(extract_exponent "$1") || return 1
-    end_exponent=$(extract_exponent "$2") || return 1
-    step_exponent=$(extract_exponent "$3") || return 1
+    if ! start_exponent=$(extract_exponent "$1") \
+            || ! end_exponent=$(extract_exponent "$2") \
+            || ! step_exponent=$(extract_exponent "$3"); then
+        termination_output "Exponential range '[$1 $2 $3]' must consist of "\
+"values of the form '1e{integer}', e.g. '[1e-6 1e-10 1e-1]'."
+        return 1
+    fi
+
+    # Without these checks the loops below would never end
+    if (( step_exponent == 0 )); then
+        termination_output "Exponential range '[$1 $2 $3]' step cannot be "\
+"'1e0'."
+        return 1
+    fi
+    if (( (end_exponent - start_exponent) * step_exponent < 0 )); then
+        termination_output "Exponential range '[$1 $2 $3]' is empty: its step "\
+"points away from its end."
+        return 1
+    fi
 
     # Generate range of values based on direction
     local range=()
-    if (( start_exponent <= end_exponent )); then
+    # The direction is set by the step, which the checks above have matched to
+    # the order of start and end; deciding it by that order alone would loop
+    # forever when start equals end and the step is negative
+    if (( step_exponent > 0 )); then
         for (( exp=start_exponent; exp<=end_exponent; exp+=step_exponent )); do
             range+=("1e$exp")
         done

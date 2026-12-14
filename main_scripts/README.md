@@ -5,6 +5,10 @@ successful execution of the `scan.sh` script:
 ```bash
 ./scan.sh
 ```
+Pass `-r` (or `--remove`) to delete every file already in the parameters files
+and log files directories before the new ones are generated, and `-h` (or
+`--help`) to print the usage message.
+
 This guide explains the purpose of each line in input.txt, detailing the
 required entries and the correct input format.
 
