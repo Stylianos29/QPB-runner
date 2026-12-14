@@ -57,6 +57,11 @@
 #SBATCH --partition=p100
 
 
+# Default invert solutions directory, used when no "-p" path is passed
+# NOTE: Set by "update.sh -p <path>"; kept unchanged by "update.sh" without "-p"
+DEFAULT_INVERT_SOLUTIONS_DIRECTORY="${HOME}/scratch/invert_solutions_files/Chebyshev"
+
+
 module purge
 module load Anaconda3
 module load GSL
@@ -136,7 +141,7 @@ done
 
 # Set default value for INVERT_SOLUTIONS_DIRECTORY if not set by user
 if [ -z "$INVERT_SOLUTIONS_DIRECTORY" ]; then
-    INVERT_SOLUTIONS_DIRECTORY="${HOME}/scratch/invert_solutions_files/Chebyshev"
+    INVERT_SOLUTIONS_DIRECTORY="$DEFAULT_INVERT_SOLUTIONS_DIRECTORY"
 fi
 check_if_directory_exists "$INVERT_SOLUTIONS_DIRECTORY" false
 
