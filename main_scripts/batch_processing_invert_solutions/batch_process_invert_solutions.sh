@@ -27,9 +27,25 @@
 #
 # - To display usage information: ./data_files_generation.sh -u
 #
+# - To provide fallback lattice dimensions: ./data_files_generation.sh
+#   -dim "48 24 24 24"
+#
+# Lattice dimensions:
+# - The "Dimensions" of each invert solution file "<name>.dat" are taken from
+#   the parameters file of the invert job that produced it,
+#   "../../invert/runner/params_files/params_<name>.ini", relative to the
+#   directory the script is run from. This assumes the standard layout: this
+#   script in "<main program>/mesons/batch_processing_invert_solutions/" and
+#   the invert runner in "<main program>/invert/runner/".
+# - Only if that parameters file does not exist, the "-dim" value is used
+#   instead; without "-dim" the solution file is skipped with a warning.
+# - If that parameters file exists but has no valid "Dimensions" line, an error
+#   is printed and the solution file is skipped; "-dim" is not used then.
+#
 # Note:
 # - Ensure the directories and files involved are correctly set up before
 #   running the script.
+# - Run the script from its own directory, since all paths are relative to it.
 ################################################################################
 
 #SBATCH --job-name=data_files_generation
@@ -72,7 +88,21 @@ show_usage() {
     echo "  -r, --remove    Remove all files inside PARAMETERS_FILES_DIRECTORY"\
 " and MESONS_DATA_FILES_DIRECTORY"
     echo "  -u, --usage     Show this usage information"
+    echo "  -dim \"T X Y Z\"  Lattice dimensions, e.g. \"48 24 24 24\", used only"\
+" for solution files without a matching invert parameters file"
     exit 0
+}
+
+# Check that a value consists of exactly 4 positive integers separated by
+# whitespace, and print it normalized to single spaces
+normalize_lattice_dimensions() {
+    local value
+    value=$(echo $1)  # Collapse all whitespace to single spaces
+    if [[ "$value" =~ ^[1-9][0-9]*( [1-9][0-9]*){3}$ ]]; then
+        echo "$value"
+        return 0
+    fi
+    return 1
 }
 
 # Parse command-line arguments
@@ -89,6 +119,14 @@ while [[ "$#" -gt 0 ]]; do
         -u|--usage)
             show_usage
             ;;
+        -dim)
+            FALLBACK_LATTICE_DIMENSIONS="$2"
+            if [ -z "$FALLBACK_LATTICE_DIMENSIONS" ]; then
+                echo "ERROR: '-dim' needs a value, e.g. -dim \"48 24 24 24\"."
+                exit 1
+            fi
+            shift 2
+            ;;
         *)
             echo "Unknown option: $1"
             show_usage
@@ -101,6 +139,26 @@ if [ -z "$INVERT_SOLUTIONS_DIRECTORY" ]; then
     INVERT_SOLUTIONS_DIRECTORY="${HOME}/scratch/invert_solutions_files/Chebyshev"
 fi
 check_if_directory_exists "$INVERT_SOLUTIONS_DIRECTORY" false
+
+# Check the fallback lattice dimensions, if provided
+if [ -n "$FALLBACK_LATTICE_DIMENSIONS" ]; then
+    FALLBACK_LATTICE_DIMENSIONS=$(normalize_lattice_dimensions \
+                                            "$FALLBACK_LATTICE_DIMENSIONS") || {
+        echo "ERROR: Invalid '-dim' value. It must be 4 positive integers, e.g."\
+" \"48 24 24 24\"."
+        exit 1
+    }
+fi
+
+# Parameters files of the invert jobs, from which the lattice dimensions of the
+# invert solution files are taken (standard layout, relative to this script)
+INVERT_PARAMETERS_FILES_DIRECTORY="../../invert/runner/params_files"
+if [ ! -d "$INVERT_PARAMETERS_FILES_DIRECTORY" ]; then
+    echo "WARNING: Invert parameters files directory"\
+" '$INVERT_PARAMETERS_FILES_DIRECTORY' does not exist; only the '-dim' value,"\
+" if provided, can be used for the lattice dimensions."
+    echo # new line
+fi
 
 PARAMETERS_FILES_DIRECTORY="./parameters_files"
 check_if_directory_exists "$PARAMETERS_FILES_DIRECTORY" true
@@ -127,6 +185,40 @@ for invert_solution_file_path in "$INVERT_SOLUTIONS_DIRECTORY/"*; do
 
     invert_solution_filename=$(basename "$invert_solution_file_path")
 
+    # Find the lattice dimensions: from the parameters file of the invert job
+    # that produced this solution file, or else from the "-dim" fallback
+    invert_parameters_file_path="$INVERT_PARAMETERS_FILES_DIRECTORY"
+    invert_parameters_file_path+="/params_${invert_solution_filename%.dat}.ini"
+    if [ -f "$invert_parameters_file_path" ]; then
+        dimensions_line=$(grep -m 1 -E '^[[:space:]]*Dimensions[[:space:]]*=' \
+                                                "$invert_parameters_file_path")
+        dimensions_value="${dimensions_line#*=}"
+        dimensions_value="${dimensions_value%%;*}"
+        lattice_dimensions=$(normalize_lattice_dimensions "$dimensions_value")\
+        || {
+            echo "ERROR: No valid 'Dimensions' line in"\
+" '$invert_parameters_file_path'; '$invert_solution_filename' was skipped."
+            echo # new line
+            continue
+        }
+        if [ -n "$FALLBACK_LATTICE_DIMENSIONS" ] \
+            && [ "$FALLBACK_LATTICE_DIMENSIONS" != "$lattice_dimensions" ]; then
+            echo "WARNING: '-dim' value '$FALLBACK_LATTICE_DIMENSIONS' differs"\
+" from '$lattice_dimensions' in '$invert_parameters_file_path'; the latter is"\
+" used for '$invert_solution_filename'."
+        fi
+    elif [ -n "$FALLBACK_LATTICE_DIMENSIONS" ]; then
+        lattice_dimensions="$FALLBACK_LATTICE_DIMENSIONS"
+        echo "WARNING: No invert parameters file '$invert_parameters_file_path';"\
+" the '-dim' value '$lattice_dimensions' is used for"\
+" '$invert_solution_filename'."
+    else
+        echo "WARNING: No invert parameters file '$invert_parameters_file_path'"\
+" and no '-dim' value; '$invert_solution_filename' was skipped."
+        echo # new line
+        continue
+    fi
+
     parameters_file_path="$PARAMETERS_FILES_DIRECTORY"
     parameters_file_path+="/params_${invert_solution_filename%.dat}.ini"
 
@@ -138,6 +230,7 @@ for invert_solution_file_path in "$INVERT_SOLUTIONS_DIRECTORY/"*; do
     cat ./_params.ini_ | sed \
         -e "s@_INVERT_BINARY_SOLUTION_FILE_PATH_@${invert_solution_file_path}@"\
         -e "s@_OUTPUT_DATA_FILE_@${output_data_file_path}@" \
+        -e "s@_LATTICE_DIMENSIONS_@${lattice_dimensions}@" \
         > "$parameters_file_path"
 
     mpirun -n 8 --bind-to core --report-bindings ../mesons geom=2,2,2 \

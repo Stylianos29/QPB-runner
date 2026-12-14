@@ -1,6 +1,6 @@
 Mode = full;
 Random seed = 1234567;
-Dimensions = 48 24 24 24;
+Dimensions = _LATTICE_DIMENSIONS_;
 N quarks = 1;
 Prop file light = _INVERT_BINARY_SOLUTION_FILE_PATH_;
 Max momentum squared = 0;
