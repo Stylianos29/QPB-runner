@@ -54,6 +54,9 @@ LATTICE_DIMENSIONS="48 24 24 24"
 # Its default value depends on the main program family, so that plumbing the
 # "_GAUGE_SHIFTS_" placeholder into the empty parameters files reproduces the
 # values that used to be hardcoded there.
+# The "kernel-modes" main program shares the "invert" default: the modes it
+# stores are those of the shifted configuration, so an "invert" main program can
+# only load them if both use the same shifts.
 DEFAULT_INVERT_GAUGE_SHIFTS="0 0 0 0"
 DEFAULT_NON_INVERT_GAUGE_SHIFTS="14 7 6 2"
 
@@ -266,6 +269,34 @@ ZOLOTAREV_ORDER="1"
 # programs have no scaling factor, and they do use "Lanczos max iters": it caps
 # the extreme-eigenvalue Lanczos run when DEFLATION_K is 0.
 
+# Iterable parameters of the "kernel-modes" main program, which stores the
+# "NUMBER_OF_MODES" eigenmodes of lowest |lambda| of the overlap kernel
+# X = gamma5 (D - rho). X depends neither on the mass nor on the approximation of
+# the sign function, and no stochastic vectors are used, so the list is written
+# out here rather than built upon COMMON_ITERABLE_PARAMETERS_NAMES_ARRAY, which
+# includes "NUMBER_OF_VECTORS" and "BARE_MASS".
+# - NUMBER_OF_MODES: number of modes stored; the programs that load the file can
+#   use any smaller number of them.
+# - KERNEL_MODES_EPSILON: upper bound of ||X v - lambda v|| / |lambda|.
+# - KERNEL_MODES_LANCZOS_MAX_VECTORS: cap on the Lanczos vectors, all of which are
+#   kept in memory. Distinct from DEFLATION_LANCZOS_MAX_VECTORS, whose default
+#   is smaller.
+KERNEL_MODES_ITERABLE_PARAMETERS_NAMES_ARRAY=(
+        "GAUGE_LINKS_CONFIGURATION_LABEL" \
+        "APE_ITERATIONS" \
+        "APE_ALPHA" \
+        "CLOVER_TERM_COEFFICIENT" \
+        "RHO_VALUE" \
+        "NUMBER_OF_MODES" \
+        "KERNEL_MODES_EPSILON" \
+        "KERNEL_MODES_LANCZOS_MAX_VECTORS"
+    )
+
+# Initialize "kernel-modes" iterable parameters with default values
+NUMBER_OF_MODES="64"
+KERNEL_MODES_EPSILON="1e-8"
+KERNEL_MODES_LANCZOS_MAX_VECTORS="1024"
+
 # Construct various iterable parameters names arrays by combining the above
 
 # Bare
@@ -363,6 +394,8 @@ ITERABLE_PARAMETERS_NAMES_DICTIONARY["Zolotarev"]="ZOLOTAREV_ITERABLE_PARAMETERS
 ITERABLE_PARAMETERS_NAMES_DICTIONARY["Zolotarev_invert"]="ZOLOTAREV_INVERT_ITERABLE_PARAMETERS_NAMES_ARRAY"
 ITERABLE_PARAMETERS_NAMES_DICTIONARY["Zolotarev_eigens"]="ZOLOTAREV_EIGENS_ITERABLE_PARAMETERS_NAMES_ARRAY"
 
+ITERABLE_PARAMETERS_NAMES_DICTIONARY["Kernel_modes"]="KERNEL_MODES_ITERABLE_PARAMETERS_NAMES_ARRAY"
+
 # VARYING ITERABLE PARAMETERS
 
 # List of array names containing varying parameter values
@@ -421,6 +454,10 @@ MODIFIABLE_PARAMETERS_LABELS_DICTIONARY["NUMBER_OF_SPINORS"]="NSpinors"
 # Neuberger-specific (same as KL, so no new labels needed)
 # Zolotarev-specific
 MODIFIABLE_PARAMETERS_LABELS_DICTIONARY["ZOLOTAREV_ORDER"]="n"
+# Kernel modes-specific
+MODIFIABLE_PARAMETERS_LABELS_DICTIONARY["NUMBER_OF_MODES"]="NModes"
+MODIFIABLE_PARAMETERS_LABELS_DICTIONARY["KERNEL_MODES_EPSILON"]="EpsModes"
+MODIFIABLE_PARAMETERS_LABELS_DICTIONARY["KERNEL_MODES_LANCZOS_MAX_VECTORS"]="ModesMaxVecs"
 
 # MODIFIABLE PARAMETERS VALUE CHECK FUNCTIONS
 
@@ -468,6 +505,10 @@ MODIFIABLE_PARAMETERS_VALIDATION_FUNCTIONS_DICTIONARY["NUMBER_OF_SPINORS"]="is_v
 # Neuberger-specific (same as KL, so no new validation functions needed)
 # Zolotarev-specific
 MODIFIABLE_PARAMETERS_VALIDATION_FUNCTIONS_DICTIONARY["ZOLOTAREV_ORDER"]="is_positive_integer"
+# Kernel modes-specific
+MODIFIABLE_PARAMETERS_VALIDATION_FUNCTIONS_DICTIONARY["NUMBER_OF_MODES"]="is_positive_integer"
+MODIFIABLE_PARAMETERS_VALIDATION_FUNCTIONS_DICTIONARY["KERNEL_MODES_EPSILON"]="is_positive_float"
+MODIFIABLE_PARAMETERS_VALIDATION_FUNCTIONS_DICTIONARY["KERNEL_MODES_LANCZOS_MAX_VECTORS"]="is_positive_integer"
 
 # TODO: Remove this dictionary it is redundant
 # MODIFIABLE PARAMETERS VALUES GENERATORS FROM RANGE
@@ -515,3 +556,7 @@ MODIFIABLE_PARAMETERS_RANGE_OF_VALUES_GENERATORS_DICTIONARY["NUMBER_OF_SPINORS"]
 # Neuberger-specific (same as KL, so no new generators needed)
 # Zolotarev-specific
 MODIFIABLE_PARAMETERS_RANGE_OF_VALUES_GENERATORS_DICTIONARY["ZOLOTAREV_ORDER"]="general_range_of_values_generator"
+# Kernel modes-specific
+MODIFIABLE_PARAMETERS_RANGE_OF_VALUES_GENERATORS_DICTIONARY["NUMBER_OF_MODES"]="general_range_of_values_generator"
+MODIFIABLE_PARAMETERS_RANGE_OF_VALUES_GENERATORS_DICTIONARY["KERNEL_MODES_EPSILON"]="exponential_range_of_values_generator"
+MODIFIABLE_PARAMETERS_RANGE_OF_VALUES_GENERATORS_DICTIONARY["KERNEL_MODES_LANCZOS_MAX_VECTORS"]="general_range_of_values_generator"

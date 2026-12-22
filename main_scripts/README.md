@@ -19,8 +19,9 @@ parameter values.
 More specifically, each **qpb** main program executable run requires a parameters
 file that includes a complete list of input parameter values, and a binary file
 with gauge link values based on the specific gauge theory and lattice size. Upon
-execution, the program outputs calculated results and, for an "invert" program,
-an additional binary file with the inversion solution. Due to the high
+execution, the program outputs calculated results and, for an "invert" or the
+"kernel-modes" program, an additional binary file with the inversion solution or
+the kernel eigenmodes, respectively. Due to the high
 computational demand, it is recommended to run this program on a computing
 cluster, which may involve additional input parameters such as SLURM sbatch
 options and a path for the job log file. Together, these are considered inputs
@@ -37,6 +38,9 @@ both extracted automatically by `setup.sh` and `scan.sh`:
    - `invert`: the "invert" main programs, which write a solution binary file.
    - `eigens`: the "eigens" main programs, which estimate the extreme
      eigenvalues with a Lanczos eigensolver.
+   - `kernel-modes`: the "kernel-modes" main program, which stores the low
+     eigenmodes of the overlap kernel in a binary file. It has no method, see
+     below.
    - anything else is the "generic" type, e.g. `sign-squared-violation`.
 
 Together they choose the empty parameters file
@@ -45,6 +49,28 @@ the "generic" type), e.g. `KL_eigens_empty_parameters_file.ini`, and the list
 of iterable parameters. Currently, "eigens" empty parameters files exist for
 "Bare" and "KL"; the iterable parameters lists of all five methods are already
 defined, so a new "eigens" main program only needs its empty parameters file.
+
+The "kernel-modes" main program computes the eigenmodes of lowest |lambda| of
+the overlap kernel X = gamma5 (D - rho), which depends neither on the mass nor on
+the method. It thus has a single empty parameters file,
+`Kernel_modes_empty_parameters_file.ini`, and its own list of iterable
+parameters, without `NUMBER_OF_VECTORS` and `BARE_MASS`, which it does not use.
+So the same parameter may have a different index than in the other main programs:
+always consult the list in `input.txt`. Besides the configuration label, the APE
+smearing, `CLOVER_TERM_COEFFICIENT`, and `RHO_VALUE`, the list includes:
+- `NUMBER_OF_MODES` (default `64`): the number of modes stored. A main program
+  loading the file can use any smaller number of them; the "KL" ones
+  (overlap-kl-pfrac) deflate at most 64.
+- `KERNEL_MODES_EPSILON` (default `1e-8`): the upper bound of
+  ||X v - lambda v|| / |lambda| for every mode; it must be below 1.
+- `KERNEL_MODES_LANCZOS_MAX_VECTORS` (default `1024`): the cap on the Lanczos
+  vectors, all of which are kept in memory; it must be at least
+  `NUMBER_OF_MODES + 1`. The program stops without storing any modes if it
+  reaches the cap.
+
+The last two bounds are checked by the program, not by `scan.sh`. A mode takes
+192 bytes per lattice site, e.g. 127 MB on a 48x24^3 lattice, both in the file
+and, in double precision, for each Lanczos vector in memory.
 
 The "eigens" main programs add two iterable parameters, controlling the
 Lanczos eigensolver:
@@ -140,6 +166,95 @@ files is needed. For example:
 ```
 BINARY_INVERT_SOLUTION_FILES_DIRECTORY="/nvme/h/cy22sg1/scratch/invert_solutions_files"
 ```
+Similarly, for the "kernel-modes" main program only, the parent directory of
+the binary modes files, which must already exist. The modes files are placed in
+a subdirectory of it named after the kernel, which `scan.sh` creates and prints;
+see below. For example:
+```
+BINARY_KERNEL_MODES_FILES_DIRECTORY="/nvme/h/cy22sg1/scratch/kernel_modes_files"
+```
+The modes files are meant to be kept, and to be loaded by other main programs,
+so they are not named like the other output files. Instead, each is named after
+its gauge links configuration file, comes with a description file, and is
+placed in a subdirectory named after its kernel:
+```
+Standard_rho1_cSW0_APEiters0_BCt1_shiftsAuto/
+    modes_conf_Nf0_b6p20_L24T48_apeN1a0p72.0024200.dat   # the modes, by qpb
+    modes_conf_Nf0_b6p20_L24T48_apeN1a0p72.0024200.txt   # their description
+```
+Hence the following rules:
+- **Only the configuration varies.** `VARYING_PARAMETERS_INDICES_LIST` must
+  contain only the index of `GAUGE_LINKS_CONFIGURATION_LABEL`, e.g. `(0)` with
+  `INNER_LOOP_VARYING_PARAMETER_SET_OF_VALUES="[1 1000 1]"` for every
+  configuration. Every other parameter is constant in a scan.
+- **One subdirectory per kernel.** The modes depend on the kernel X too: the
+  kernel operator type, `RHO_VALUE`, `CLOVER_TERM_COEFFICIENT`, the APE smearing
+  (`APE_ALPHA` only when `APE_ITERATIONS` is positive), the BC in time, and the
+  gauge shifts. `scan.sh` names the subdirectory after all of them, in this
+  order, with decimal points written `p`, and creates it if it does not exist;
+  e.g. `Standard_rho1_cSW0_APEiters0_BCt1_shiftsAuto`, or
+  `Brillouin_rho1p5_cSW1_APEiters10_APEalpha0p72_BCt1_shifts0-0-0-0`. With
+  `GAUGE_SHIFTS="auto"` the shifts differ from configuration to configuration,
+  so the name holds the rule rather than the shifts themselves. Numbers are
+  normalized first, so `rho` set to `1` or `1.0` gives the same subdirectory.
+  As a safeguard, before submitting any job `scan.sh` also compares the kernel
+  of the scan with that of every modes file already in the subdirectory, or
+  still being computed into it, and stops at the first difference.
+  Configurations of different ensembles may share a subdirectory, provided
+  their configuration filenames differ.
+- **Existing modes files are never replaced.** The job of a configuration is
+  skipped, with a warning, if its modes file exists, also if it holds fewer
+  modes, or less accurate ones, than requested now; delete it first to compute
+  it anew. Running the same scan again thus computes only the missing modes
+  files. A job still queued or running is skipped too, so it is not submitted
+  twice, while a job that ended without writing its modes file is submitted
+  again.
+
+A modes file is complete as soon as it exists: qpb writes it under the
+temporary name `<name>.dat.tmp` and renames it only when complete.
+
+The description file is written by `scan.sh` when the job is submitted, so it
+exists before the modes file. It holds `KEY=VALUE` lines, with the names of the
+runner's parameters, for scripts that need to match modes files to
+configurations and kernels; read them, do not source them. Numbers are
+normalized, e.g. `rho` set to `1.0` is written `RHO_VALUE=1`, so that equal
+values are equal strings. For example:
+```
+# Description of the kernel modes file '...', written by QPB-runner's scan.sh when its job was submitted.
+KERNEL_MODES_FILE=modes_conf_Nf0_b6p20_L24T48_apeN1a0p72.0024200.dat
+GAUGE_LINKS_CONFIGURATION_LABEL=0024200
+QCD_BETA_VALUE=6.20
+GAUGE_LINKS_CONFIGURATION_FILE=/nvme/h/cy22sg1/scratch/Nf0/Nf0_b6p20_L24T48-APE/conf_Nf0_b6p20_L24T48_apeN1a0p72.0024200
+CONF_FORMAT=raw_32
+LATTICE_DIMENSIONS=48 24 24 24
+KERNEL_OPERATOR_TYPE=Standard
+RHO_VALUE=1
+CLOVER_TERM_COEFFICIENT=0
+CONF_SMEARING_TYPE=APE
+APE_ITERATIONS=0
+APE_ALPHA=0.72
+BC_IN_TIME=1
+GAUGE_SHIFTS_RULE=auto
+GAUGE_SHIFTS=26 9 15 14
+NUMBER_OF_MODES=64
+KERNEL_MODES_EPSILON=1e-08
+KERNEL_MODES_LANCZOS_MAX_VECTORS=1024
+SLURM_JOB_ID=1234567
+SUBMISSION_DATE=2026-12-22 13:00:00
+PARAMETERS_FILE=/.../kernel-modes/runner/params_files/params_Standard_config0024200.ini
+MAIN_PROGRAM_EXECUTABLE=/.../qpb/mainprogs/kernel-modes/kernel-modes
+```
+`GAUGE_SHIFTS` holds the shifts actually used, also with the rule "auto". A
+main program can load these modes only with the same kernel, the same shifts
+included, and with `Deflation k` at most `NUMBER_OF_MODES`; qpb itself stops if
+the modes do not belong to the kernel of the run. Since the subdirectory name
+follows from the kernel, a script can find the modes file of a job of another
+main program from its kernel and configuration alone (see
+`kernel_modes_directory_name` in `library/kernel_modes.sh`), and then check the
+description file.
+
+The parameters files and log files of the jobs are named like those of the
+other main programs, from the parameters requested to be printed.
 
 ########################### PARAMETERS SPECIFICATION ###########################
 
@@ -214,7 +329,9 @@ is deliberately not part of the iterable parameters lists, so it carries no
 index and it cannot be chosen as a varying parameter. Its default value is
 `"0 0 0 0"` for the "invert" main programs and `"14 7 6 2"` for the rest, which
 are the values that used to be hardcoded in the respective empty parameters
-files. For example:
+files. The "kernel-modes" main program shares the `"0 0 0 0"` default of the
+"invert" ones: its modes are those of the shifted configuration, so another main
+program can load them only if it uses the same shifts. For example:
 ```
 GAUGE_SHIFTS="0 0 0 0"
 ```
@@ -262,7 +379,8 @@ CONF_FORMAT="ildg"
 #### NON-ITERABLE PARAMETERS VALUES PRINTED IN OUTPUT FILENAMES
 Next you need to choose which of the non-iterable parameters you want them to be
 printed in the filename. It's suggested that OVERLAP_OPERATOR_METHOD and
-KERNEL_OPERATOR_TYPE are printed at least. Note, please, that non-iterable
+KERNEL_OPERATOR_TYPE are printed at least; for "kernel-modes", which has no
+method, only the latter is printed by default. Note, please, that non-iterable
 parameters are printed first by default. For example:
 ```
 LIST_OF_NON_ITERABLE_PARAMETERS_INDICES_TO_BE_PRINTED=(0 1)

@@ -92,6 +92,18 @@ test_EIGENS_ARRAYS_REGISTERED_IN_DICTIONARY() {
 }
 
 
+test_KERNEL_MODES_ITERABLE_PARAMETERS_NAMES_ARRAY() {
+
+    local tested_array="${ITERABLE_PARAMETERS_NAMES_DICTIONARY["Kernel_modes"]}"
+    local expected_array=("GAUGE_LINKS_CONFIGURATION_LABEL" "APE_ITERATIONS" \
+            "APE_ALPHA" "CLOVER_TERM_COEFFICIENT" "RHO_VALUE" \
+            "NUMBER_OF_MODES" "KERNEL_MODES_EPSILON" \
+            "KERNEL_MODES_LANCZOS_MAX_VECTORS")
+
+    assert_arrays_equal "$tested_array" expected_array
+}
+
+
 test_CHEBYSHEV_ITERABLE_PARAMETERS_NAMES_ARRAY() {
 
     local tested_array="CHEBYSHEV_ITERABLE_PARAMETERS_NAMES_ARRAY"

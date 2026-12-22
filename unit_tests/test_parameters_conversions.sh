@@ -88,7 +88,9 @@ test_extract_main_program_type() {
             "/qpb/mainprogs/overlap-kl-pfrac/eigens/qpb_parameters_scan_files" \
             "/qpb/mainprogs/overlap-Chebyshev/sign-squared-violation/scan_files" \
             "/qpb/mainprogs/overlap-kl-pfrac/normality/scan_files" \
+            "/qpb/mainprogs/kernel-modes/runner" \
             # Project or scan directory names that might mislead the extraction
+            "/kernel-modes/qpb/mainprogs/overlap-kl-pfrac/normality/runner" \
             "/invert_tests/qpb/mainprogs/overlap-kl/normality/scan_files" \
             "/eigens_tests/qpb/mainprogs/overlap-kl/invert/scan_files" \
             "/qpb/mainprogs/overlap-kl-pfrac/eigens/invert_like_scan" \
@@ -102,6 +104,8 @@ test_extract_main_program_type() {
             "eigens" \
             "eigens" \
             "generic" \
+            "generic" \
+            "kernel-modes" \
             "generic" \
             "generic" \
             "invert" \
@@ -127,6 +131,9 @@ test_main_program_label() {
     output=$(main_program_label "Bare" "invert")
     [ "$output" == "Bare_invert" ] || { echo "ERROR: Got '$output', expected "\
                                                 "'Bare_invert'."; return 1; }
+    output=$(main_program_label "Bare" "kernel-modes")
+    [ "$output" == "Kernel_modes" ] || { echo "ERROR: Got '$output', expected "\
+                                                "'Kernel_modes'."; return 1; }
 }
 
 
@@ -340,11 +347,13 @@ test_default_gauge_shifts() {
             "Bare_invert" "KL_invert" "Zolotarev_invert" \
             "Bare" "KL" "Chebyshev" "Zolotarev" "Neuberger" \
             "Bare_eigens" "KL_eigens" \
+            "Kernel_modes" \
         )
     expected_output_values_list=(\
             "0 0 0 0" "0 0 0 0" "0 0 0 0" \
             "14 7 6 2" "14 7 6 2" "14 7 6 2" "14 7 6 2" "14 7 6 2" \
             "14 7 6 2" "14 7 6 2" \
+            "0 0 0 0" \
         )
 
     assert_multiple_function_outputs default_gauge_shifts \

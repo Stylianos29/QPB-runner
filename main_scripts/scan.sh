@@ -14,8 +14,10 @@
 # Using the settings of "input.txt", the script:
 #   1. Validates the paths of the main program's executable, the empty
 #      parameters file, the gauge links configurations directory and, for
-#      "invert" main programs, the solution files directory. The parameters
-#      files and log files directories are created if they do not exist.
+#      "invert" and "kernel-modes" main programs, the solution files directory
+#      and the parent directory of the modes files, respectively. The
+#      parameters files and log files directories are created if they do not
+#      exist.
 #   2. Derives the parameters that follow from the paths: the overlap operator
 #      method and main program type from the script's own directory path, and
 #      the QCD beta value and lattice dimensions from the gauge links
@@ -31,6 +33,16 @@
 # The output filenames, which are shared by the parameters files, the job log
 # files and the solution files, are built from the labels and values of the
 # parameters requested to be printed, followed by those of the varying ones.
+#
+# The "kernel-modes" main program differs: only the gauge links configuration
+# label may vary, and its modes files are named after the configuration files,
+# "modes_<configuration file name>.dat", each with a description file
+# "modes_<configuration file name>.txt" written when its job is submitted (see
+# "library/kernel_modes.sh"). They are placed in a subdirectory of
+# "BINARY_KERNEL_MODES_FILES_DIRECTORY" named after the kernel, created if it
+# does not exist. It must hold the modes of one kernel only, which is checked
+# before any job is submitted, and a job whose modes file exists or is still
+# being computed is skipped, with a warning.
 #
 # Options:
 #   -r, --remove  Delete every file already in the parameters files and log
@@ -235,13 +247,13 @@ check_if_file_exists "$JOB_SCRIPT_PATH" "$error_message" || exit 1
 JOB_SCRIPT_FULL_PATH=$(realpath "$JOB_SCRIPT_PATH")
 log "INFO" "Job script path '${JOB_SCRIPT_FULL_PATH}' is valid."
 
-# CHECK BINARY SOLUTION FILES DIRECTORY PATH
+# CHECK BINARY OUTPUT FILES DIRECTORY PATH
 
 # Extract full path of current script's directory for later use
 CURRENT_SCRIPT_FULL_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Determine the main program type ("invert", "eigens", or "generic") from the
-# current script's directory path
+# Determine the main program type ("invert", "eigens", "kernel-modes", or
+# "generic") from the current script's directory path
 MAIN_PROGRAM_TYPE=$(extract_main_program_type "$CURRENT_SCRIPT_FULL_PATH")
 log "INFO" "Main program type is '${MAIN_PROGRAM_TYPE}'."
 if [[ "${MAIN_PROGRAM_TYPE}" == "invert" ]]; then
@@ -251,6 +263,16 @@ if [[ "${MAIN_PROGRAM_TYPE}" == "invert" ]]; then
                                                     "$error_message" || exit 1
     BINARY_INVERT_SOLUTION_FILES_DIRECTORY=$(realpath $BINARY_INVERT_SOLUTION_FILES_DIRECTORY)
     log "INFO" "Invert solution files directory path is valid."
+elif [[ "${MAIN_PROGRAM_TYPE}" == "kernel-modes" ]]; then
+    # Only the "kernel-modes" main program needs
+    # "BINARY_KERNEL_MODES_FILES_DIRECTORY", the parent directory of the kernel
+    # subdirectories, which are created below
+    error_message="Invalid kernel modes files parent directory."
+    check_if_directory_exists "$BINARY_KERNEL_MODES_FILES_DIRECTORY" \
+                                                    "$error_message" || exit 1
+    BINARY_KERNEL_MODES_FILES_DIRECTORY=$(realpath \
+                                    "$BINARY_KERNEL_MODES_FILES_DIRECTORY")
+    log "INFO" "Kernel modes files directory path is valid."
 fi
 
 ########################### PARAMETERS SPECIFICATION ###########################
@@ -304,7 +326,7 @@ log "INFO" "List of non-iterable parameters names requested to "\
 # CHOOSE ITERABLE PARAMETERS NAMES ARRAY
 
 # Choose the iterable parameters array by the overlap operator method and the
-# main program type, e.g. "KL", "KL_invert", or "KL_eigens"
+# main program type, e.g. "KL", "KL_invert", "KL_eigens", or "Kernel_modes"
 overlap_operator_method_label=$(main_program_label \
                             "$OVERLAP_OPERATOR_METHOD" "$MAIN_PROGRAM_TYPE")
 iterable_parameters_names_array_name="${ITERABLE_PARAMETERS_NAMES_DICTIONARY[\
@@ -383,6 +405,24 @@ fi
 validate_indices_array VARYING_PARAMETERS_INDICES_LIST \
         iterable_parameters_names_array || { echo "Exiting..."; exit 1; }
 log "INFO" "Valid elements passed to 'VARYING_PARAMETERS_INDICES_LIST' array."
+# The "kernel-modes" main program names its modes files after the configuration
+# files, so the jobs of one scan may differ in their configuration only
+if [[ "${MAIN_PROGRAM_TYPE}" == "kernel-modes" ]]; then
+    first_varying_parameter_name="${iterable_parameters_names_array[\
+                                        ${VARYING_PARAMETERS_INDICES_LIST[0]}]}"
+    if [ "${#VARYING_PARAMETERS_INDICES_LIST[@]}" -ne 1 ] || [ \
+        "$first_varying_parameter_name" != "GAUGE_LINKS_CONFIGURATION_LABEL" ]
+    then
+        ERROR_MESSAGE="For the 'kernel-modes' main program, "
+        ERROR_MESSAGE+="'VARYING_PARAMETERS_INDICES_LIST' must contain only "
+        ERROR_MESSAGE+="the index of 'GAUGE_LINKS_CONFIGURATION_LABEL', since "
+        ERROR_MESSAGE+="its modes files are named after the configuration "
+        ERROR_MESSAGE+="files. Scan other parameters in separate scans, each "
+        ERROR_MESSAGE+="writing to its own kernel modes files directory."
+        termination_output "${ERROR_MESSAGE}"
+        exit 1
+    fi
+fi
 
 # Check values passed to those "<>_VARYING_PARAMETER_SET_OF_VALUES" variables
 # among the three that correspond to the VARYING_PARAMETERS_INDICES_LIST values
@@ -791,6 +831,43 @@ fi
 
 log "INFO" "Parameters files template was partially filled."
 
+# CREATE AND CHECK KERNEL MODES FILES DIRECTORY
+
+# The modes files are placed in a subdirectory named after the kernel, which
+# holds the modes of that kernel only. Create it if needed and check it before
+# any job is submitted, using the kernel of the template parameters file, which
+# is the kernel of every job since only the configuration varies
+if [[ "${MAIN_PROGRAM_TYPE}" == "kernel-modes" ]]; then
+    if [ "${GAUGE_SHIFTS}" == "auto" ]; then
+        KERNEL_MODES_GAUGE_SHIFTS_RULE="auto"
+    else
+        KERNEL_MODES_GAUGE_SHIFTS_RULE="fixed"
+    fi
+    scan_kernel_modes_description=$(\
+        kernel_modes_description_from_parameters_file \
+                                "$TEMPLATE_PARAMETERS_FILE_FULL_PATH" \
+                                "$KERNEL_MODES_GAUGE_SHIFTS_RULE") || exit 1
+    SCAN_KERNEL_MODES_IDENTITY=$(kernel_modes_identity \
+                                            "$scan_kernel_modes_description")
+    KERNEL_MODES_FILES_DIRECTORY="${BINARY_KERNEL_MODES_FILES_DIRECTORY}/"
+    KERNEL_MODES_FILES_DIRECTORY+=$(kernel_modes_directory_name \
+                                "$SCAN_KERNEL_MODES_IDENTITY") || exit 1
+    if [ ! -d "$KERNEL_MODES_FILES_DIRECTORY" ]; then
+        mkdir "$KERNEL_MODES_FILES_DIRECTORY" || {
+            termination_output "Could not create the kernel modes files "\
+"directory '${KERNEL_MODES_FILES_DIRECTORY}'."
+            exit 1
+            }
+        log "INFO" "Kernel modes files directory "\
+"'${KERNEL_MODES_FILES_DIRECTORY}' was created."
+    fi
+    echo "Kernel modes files directory: ${KERNEL_MODES_FILES_DIRECTORY}"
+    check_kernel_modes_directory "$KERNEL_MODES_FILES_DIRECTORY" \
+                                    "$SCAN_KERNEL_MODES_IDENTITY" || exit 1
+    log "INFO" "The kernel modes files directory holds no modes of another "\
+"kernel. The kernel of this scan is:\n${SCAN_KERNEL_MODES_IDENTITY}"
+fi
+
 ############################### JOBS SUBMISSION ################################
 
 echo -e "\n\t\t** JOBS SUBMISSION **\n" >> "$LOG_FILE_PATH"
@@ -868,6 +945,45 @@ for overall_outer_loop_varying_parameter_value in \
             # Add "ADDITIONAL_TEXT_TO_BE_PRINTED" as a suffix 
             if [[ -n "$ADDITIONAL_TEXT_TO_BE_PRINTED" ]]; then
                 output_filename+="_${ADDITIONAL_TEXT_TO_BE_PRINTED}"
+            fi
+
+            # KERNEL MODES FILES NAMES AND EXISTING FILES
+
+            # The modes and description files of the "kernel-modes" main
+            # program are named after the configuration file, the only varying
+            # parameter. The qpb program would replace an existing modes file,
+            # so the job is skipped if its modes file exists or is still being
+            # computed, before its parameters file is written
+            if [[ "${MAIN_PROGRAM_TYPE}" == "kernel-modes" ]]; then
+                # On failure the output is the error message itself
+                configuration_file_full_path=$(\
+                    match_configuration_label_to_file \
+                                        "$inner_loop_varying_parameter_value") \
+                    || { termination_output "$configuration_file_full_path";
+                                                                    exit 1; }
+                modes_files_stem="${KERNEL_MODES_FILES_DIRECTORY}/"
+                modes_files_stem+=$(kernel_modes_file_stem \
+                                            "$configuration_file_full_path")
+                kernel_modes_file_full_path="${modes_files_stem}.dat"
+                modes_description_file_full_path="${modes_files_stem}.txt"
+
+                # qpb reads lines of at most 255 characters, newline included
+                kernel_modes_file_line="Kernel modes file = "
+                kernel_modes_file_line+="${kernel_modes_file_full_path};"
+                if [ "${#kernel_modes_file_line}" -gt 254 ]; then
+                    error_message="The line '${kernel_modes_file_line}' of "
+                    error_message+="the parameters file would be longer than "
+                    error_message+="the 254 characters qpb can read. Use a "
+                    error_message+="shorter 'BINARY_KERNEL_MODES_FILES_"
+                    error_message+="DIRECTORY' path."
+                    termination_output "$error_message"
+                    exit 1
+                fi
+
+                kernel_modes_job_is_needed "$kernel_modes_file_full_path" \
+                            "$modes_description_file_full_path" \
+                            "$NUMBER_OF_MODES" "$KERNEL_MODES_EPSILON" \
+                                                                || continue
             fi
 
             # CONSTRUCT FILLED PARAMETERS FILE
@@ -952,6 +1068,15 @@ for overall_outer_loop_varying_parameter_value in \
                                             || { echo "Exiting..."; exit 1; }
             fi
 
+            # Similarly, the modes file full path for the "kernel-modes" main
+            # program
+            if [[ "${MAIN_PROGRAM_TYPE}" == "kernel-modes" ]]; then
+                replace_string_in_file "$filled_parameters_file_full_path" \
+                                        "_BINARY_KERNEL_MODES_FILE_PATH_" \
+                                        "${kernel_modes_file_full_path}" \
+                                            || { echo "Exiting..."; exit 1; }
+            fi
+
             # SET SLURM SBATCH OPTIONS
 
             JOB_NAME="${output_filename}"
@@ -976,11 +1101,41 @@ for overall_outer_loop_varying_parameter_value in \
             fi
 
             # Submit job
-            sbatch ${SBATCH_OPTIONS} ${JOB_SCRIPT_FULL_PATH} \
+            if [[ "${MAIN_PROGRAM_TYPE}" != "kernel-modes" ]]; then
+                sbatch ${SBATCH_OPTIONS} ${JOB_SCRIPT_FULL_PATH} \
                                         ${NUMBER_OF_TASKS} \
                                         ${MAIN_PROGRAM_EXECUTABLE} \
                                         ${MPI_GEOMETRY} \
-                                        ${filled_parameters_file_full_path} \
+                                        ${filled_parameters_file_full_path}
+                continue
+            fi
+
+            # For the "kernel-modes" main program, keep the job ID and write
+            # the description file of the modes file, which records it
+            sbatch_output=$(sbatch --parsable ${SBATCH_OPTIONS} \
+                                        ${JOB_SCRIPT_FULL_PATH} \
+                                        ${NUMBER_OF_TASKS} \
+                                        ${MAIN_PROGRAM_EXECUTABLE} \
+                                        ${MPI_GEOMETRY} \
+                                        ${filled_parameters_file_full_path})
+            # "--parsable" prints "<job ID>[;<cluster name>]"
+            job_id="${sbatch_output%%;*}"
+            if [[ ! "$job_id" =~ ^[0-9]+$ ]]; then
+                warning_message="Submitting the job of "
+                warning_message+="'${kernel_modes_file_full_path}' failed; no "
+                warning_message+="description file was written."
+                echo "WARNING: $warning_message" >&2
+                log "WARNING" "$warning_message"
+                continue
+            fi
+            echo "Submitted batch job ${job_id}"
+            write_kernel_modes_description \
+                            "$modes_description_file_full_path" \
+                            "$filled_parameters_file_full_path" \
+                            "$KERNEL_MODES_GAUGE_SHIFTS_RULE" \
+                            "$inner_loop_varying_parameter_value" \
+                            "$QCD_BETA_VALUE" "$job_id" \
+                            "$MAIN_PROGRAM_EXECUTABLE" || exit 1
 
         done
     done

@@ -185,12 +185,12 @@ SETUP_FILES_LIST=("input.txt" "README.md" "scan.sh"\
 # path, must also be included in the list of setup files to be copied.
 
 # Extract the overlap operator method and the main program type ("invert",
-# "eigens", or "generic") from the destination directory path
+# "eigens", "kernel-modes", or "generic") from the destination directory path
 overlap_operator_method=$(extract_overlap_operator_method \
                                                 "$DESTINATION_DIRECTORY_PATH")
 main_program_type=$(extract_main_program_type "$DESTINATION_DIRECTORY_PATH")
 # Combine them into the label prefixing the empty parameters filename, e.g.
-# "KL", "KL_invert", or "KL_eigens"
+# "KL", "KL_invert", "KL_eigens", or "Kernel_modes"
 overlap_operator_method_label=$(main_program_label \
                             "$overlap_operator_method" "$main_program_type")
 empty_parameters_filename="${overlap_operator_method_label}_"
@@ -285,6 +285,21 @@ if [[ "$main_program_type" != "invert" ]]; then
     exit 1;
     }
 fi
+# Similarly, remove the line "BINARY_KERNEL_MODES_FILES_DIRECTORY=" if not in the
+# "kernel-modes" program. If in it, print by default only the kernel operator
+# type in the output filenames, since the modes do not depend on the overlap
+# operator method
+if [[ "$main_program_type" != "kernel-modes" ]]; then
+    input_file_edit='/^BINARY_KERNEL_MODES_FILES_DIRECTORY=/d'
+else
+    input_file_edit='s/^\(LIST_OF_NON_ITERABLE_PARAMETERS_INDICES_TO_BE_PRINTED='
+    input_file_edit+='\).*/\1(1)/'
+fi
+sed -i "$input_file_edit" "$copied_setup_file_full_path" || {
+    error_message="Could not modify copied '$COPIED_SETUP_FILE_NAME' file.";
+    termination_output "$error_message";
+    exit 1;
+    }
 # Remove the line "PRECONDITIONING=" unless in a preconditioned invert program,
 # the only ones for which "scan.sh" reads it
 case "$overlap_operator_method_label" in

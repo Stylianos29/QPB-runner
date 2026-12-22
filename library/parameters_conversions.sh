@@ -124,6 +124,8 @@ extract_main_program_type() {
     Returns:
     - "invert" if a directory of the path, below "mainprogs", is named "invert".
     - "eigens" if a directory of the path, below "mainprogs", is named "eigens".
+    - "kernel-modes" if a directory of the path, below "mainprogs", is named
+      "kernel-modes".
     - "generic" otherwise, e.g. "sign-squared-violation" or "normality".
 
     Usage Example:
@@ -157,6 +159,7 @@ extract_main_program_type() {
         case "$component" in
             invert) echo "invert"; return 0 ;;
             eigens) echo "eigens"; return 0 ;;
+            kernel-modes) echo "kernel-modes"; return 0 ;;
         esac
     done
 
@@ -175,9 +178,11 @@ main_program_label() {
     Parameters:
     1. overlap_operator_method: "Bare", "Chebyshev", "KL", "Neuberger", or
        "Zolotarev".
-    2. main_program_type: "invert", "eigens", or "generic".
+    2. main_program_type: "invert", "eigens", "kernel-modes", or "generic".
 
     Returns:
+    - "Kernel_modes" for the "kernel-modes" type, whatever the method: the
+      overlap kernel does not depend on the approximation of its sign function.
     - "<method>" for the "generic" type, "<method>_<type>" otherwise.
 
     Usage Example:
@@ -188,7 +193,9 @@ main_program_label() {
     local overlap_operator_method="$1"
     local main_program_type="$2"
 
-    if [[ "$main_program_type" == "generic" ]]; then
+    if [[ "$main_program_type" == "kernel-modes" ]]; then
+        echo "Kernel_modes"
+    elif [[ "$main_program_type" == "generic" ]]; then
         echo "$overlap_operator_method"
     else
         echo "${overlap_operator_method}_${main_program_type}"
@@ -845,6 +852,8 @@ default_gauge_shifts() {
     matching the values that used to be hardcoded in their respective empty
     parameters files. The "eigens" main programs share the non-invert default;
     the spectrum is translation invariant, so the value is immaterial there.
+    The "kernel-modes" main program shares the "invert" default, so that by
+    default the "invert" main programs can load the modes it stores.
 
     Parameters:
     1. overlap_operator_method_label: The overlap operator method label, e.g.
@@ -860,7 +869,8 @@ default_gauge_shifts() {
 
     local overlap_operator_method_label="$1"
 
-    if [[ "$overlap_operator_method_label" == *"invert"* ]]; then
+    if [[ "$overlap_operator_method_label" == *"invert"* \
+            || "$overlap_operator_method_label" == "Kernel_modes" ]]; then
         echo "$DEFAULT_INVERT_GAUGE_SHIFTS"
     else
         echo "$DEFAULT_NON_INVERT_GAUGE_SHIFTS"
