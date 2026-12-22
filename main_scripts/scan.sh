@@ -44,6 +44,12 @@
 # before any job is submitted, and a job whose modes file exists or is still
 # being computed is skipped, with a warning.
 #
+# The "KL" generic and invert main programs can load these modes files instead
+# of building the modes with Lanczos: if "BINARY_KERNEL_MODES_FILES_DIRECTORY"
+# is set, the modes file of each job with a positive "Deflation k" is found from
+# its kernel and configuration and checked, and the job is skipped, with a
+# warning, if it cannot load it.
+#
 # Options:
 #   -r, --remove  Delete every file already in the parameters files and log
 #                 files directories before generating the new ones.
@@ -360,6 +366,13 @@ if ! is_valid_gauge_shifts "$GAUGE_SHIFTS"; then
     exit 1
 fi
 log "INFO" "Valid 'GAUGE_SHIFTS' value '${GAUGE_SHIFTS}' was passed."
+# The kernel modes files record whether the shifts are fixed or derived from the
+# configuration label
+if [ "${GAUGE_SHIFTS}" == "auto" ]; then
+    KERNEL_MODES_GAUGE_SHIFTS_RULE="auto"
+else
+    KERNEL_MODES_GAUGE_SHIFTS_RULE="fixed"
+fi
 
 # SET AND CHECK GAUGE LINKS CONFIGURATION FILE FORMAT
 
@@ -384,6 +397,28 @@ case "${CONF_FORMAT}" in
         ;;
 esac
 log "INFO" "Valid 'CONF_FORMAT' value '${CONF_FORMAT}' was passed."
+
+# CHECK KERNEL MODES FILES TO LOAD (KL generic and invert main programs)
+
+# NOTE: For these programs "BINARY_KERNEL_MODES_FILES_DIRECTORY" is optional:
+# the parent directory of the modes files written by the "kernel-modes" main
+# program, to be loaded instead of building the modes with Lanczos. Left empty
+# (or unset, by an input file predating it), nothing changes.
+LOAD_KERNEL_MODES="False"
+case "${overlap_operator_method_label}" in
+    KL|KL_invert)
+        if [ -n "${BINARY_KERNEL_MODES_FILES_DIRECTORY}" ]; then
+            error_message="Invalid kernel modes files parent directory."
+            check_if_directory_exists "$BINARY_KERNEL_MODES_FILES_DIRECTORY" \
+                                                "$error_message" || exit 1
+            BINARY_KERNEL_MODES_FILES_DIRECTORY=$(realpath \
+                                    "$BINARY_KERNEL_MODES_FILES_DIRECTORY")
+            LOAD_KERNEL_MODES="True"
+            log "INFO" "The kernel modes files will be loaded from "\
+"'${BINARY_KERNEL_MODES_FILES_DIRECTORY}'."
+        fi
+        ;;
+esac
 
 # ESTABLISH VARYING ITERABLE PARAMETERS SET OF VALUES
 
@@ -831,6 +866,40 @@ fi
 
 log "INFO" "Parameters files template was partially filled."
 
+# PREPARE LOADING OF KERNEL MODES FILES (KL generic and invert main programs)
+
+# Without kernel modes files to load, the "Kernel modes file" line goes, and
+# the program builds the modes with Lanczos, as before. With them, it is filled
+# in per job, since the kernel and the configuration may vary
+case "${overlap_operator_method_label}" in
+    KL|KL_invert)
+        if [ "$LOAD_KERNEL_MODES" == "False" ]; then
+            sed -i '/^Kernel modes file = /d' \
+                                    "$TEMPLATE_PARAMETERS_FILE_FULL_PATH" || {
+                termination_output "Could not modify the template parameters "\
+"file.";
+                exit 1;
+                }
+        elif ! grep -q "_BINARY_KERNEL_MODES_FILE_PATH_" \
+                                "$TEMPLATE_PARAMETERS_FILE_FULL_PATH"; then
+            ERROR_MESSAGE="The empty parameters file has no 'Kernel modes "
+            ERROR_MESSAGE+="file' line to fill; it predates the loading of "
+            ERROR_MESSAGE+="kernel modes files. Run './update.sh' (which also "
+            ERROR_MESSAGE+="resets 'input.txt'), or leave "
+            ERROR_MESSAGE+="'BINARY_KERNEL_MODES_FILES_DIRECTORY' empty."
+            termination_output "${ERROR_MESSAGE}"
+            exit 1
+        elif [[ " ${varying_iterable_parameters_names_array[*]} " \
+                    != *" DEFLATION_K "* ]] && [ "$DEFLATION_K" == "0" ]; then
+            warning_message="'BINARY_KERNEL_MODES_FILES_DIRECTORY' is set, but "
+            warning_message+="'DEFLATION_K' is 0: no modes are deflated, so "
+            warning_message+="none are loaded."
+            echo "WARNING: $warning_message" >&2
+            log "WARNING" "$warning_message"
+        fi
+        ;;
+esac
+
 # CREATE AND CHECK KERNEL MODES FILES DIRECTORY
 
 # The modes files are placed in a subdirectory named after the kernel, which
@@ -838,11 +907,6 @@ log "INFO" "Parameters files template was partially filled."
 # any job is submitted, using the kernel of the template parameters file, which
 # is the kernel of every job since only the configuration varies
 if [[ "${MAIN_PROGRAM_TYPE}" == "kernel-modes" ]]; then
-    if [ "${GAUGE_SHIFTS}" == "auto" ]; then
-        KERNEL_MODES_GAUGE_SHIFTS_RULE="auto"
-    else
-        KERNEL_MODES_GAUGE_SHIFTS_RULE="fixed"
-    fi
     scan_kernel_modes_description=$(\
         kernel_modes_description_from_parameters_file \
                                 "$TEMPLATE_PARAMETERS_FILE_FULL_PATH" \
@@ -909,6 +973,8 @@ done
 # NESTED LOOPS OF THE VARYING_PARAMETER_SET_OF_VALUES
 
 base_filename="${output_filename}" 
+# Jobs not submitted, with a warning, because of their kernel modes files
+skipped_jobs_count=0
 varying_parameters_values=()
 for overall_outer_loop_varying_parameter_value in \
                   "${OVERALL_OUTER_LOOP_VARYING_PARAMETER_SET_OF_VALUES[@]}"; do
@@ -967,23 +1033,16 @@ for overall_outer_loop_varying_parameter_value in \
                 kernel_modes_file_full_path="${modes_files_stem}.dat"
                 modes_description_file_full_path="${modes_files_stem}.txt"
 
-                # qpb reads lines of at most 255 characters, newline included
-                kernel_modes_file_line="Kernel modes file = "
-                kernel_modes_file_line+="${kernel_modes_file_full_path};"
-                if [ "${#kernel_modes_file_line}" -gt 254 ]; then
-                    error_message="The line '${kernel_modes_file_line}' of "
-                    error_message+="the parameters file would be longer than "
-                    error_message+="the 254 characters qpb can read. Use a "
-                    error_message+="shorter 'BINARY_KERNEL_MODES_FILES_"
-                    error_message+="DIRECTORY' path."
-                    termination_output "$error_message"
-                    exit 1
-                fi
+                check_qpb_parameters_line_length "Kernel modes file" \
+                                "$kernel_modes_file_full_path" || exit 1
 
-                kernel_modes_job_is_needed "$kernel_modes_file_full_path" \
+                if ! kernel_modes_job_is_needed \
+                            "$kernel_modes_file_full_path" \
                             "$modes_description_file_full_path" \
-                            "$NUMBER_OF_MODES" "$KERNEL_MODES_EPSILON" \
-                                                                || continue
+                            "$NUMBER_OF_MODES" "$KERNEL_MODES_EPSILON"; then
+                    (( skipped_jobs_count++ ))
+                    continue
+                fi
             fi
 
             # CONSTRUCT FILLED PARAMETERS FILE
@@ -1077,6 +1136,46 @@ for overall_outer_loop_varying_parameter_value in \
                                             || { echo "Exiting..."; exit 1; }
             fi
 
+            # For the "KL" generic and invert main programs, the modes file to
+            # load, if any. It is found from the kernel and configuration of
+            # this job, read from its filled parameters file, and the job is
+            # skipped, with a warning, if it cannot load it; its parameters file
+            # is then removed, so that only submitted jobs leave one
+            if [ "$LOAD_KERNEL_MODES" == "True" ]; then
+                deflation_k=$(normalize_number "$(\
+                    extract_qpb_parameter_value \
+                        "$filled_parameters_file_full_path" "Deflation k")")
+                if [ "$deflation_k" == "0" ]; then
+                    sed -i '/^Kernel modes file = /d' \
+                                    "$filled_parameters_file_full_path" || {
+                        termination_output "Could not modify "\
+"'${filled_parameters_file_full_path}'.";
+                        exit 1;
+                        }
+                else
+                    kernel_modes_file_full_path=$(find_kernel_modes_file \
+                                    "$filled_parameters_file_full_path" \
+                                    "$KERNEL_MODES_GAUGE_SHIFTS_RULE" \
+                                    "$BINARY_KERNEL_MODES_FILES_DIRECTORY")
+                    case $? in
+                        0) ;;
+                        1)
+                            rm -f "$filled_parameters_file_full_path"
+                            (( skipped_jobs_count++ ))
+                            continue
+                            ;;
+                        *) exit 1 ;;
+                    esac
+                    check_qpb_parameters_line_length "Kernel modes file" \
+                                "$kernel_modes_file_full_path" || exit 1
+                    replace_string_in_file \
+                                "$filled_parameters_file_full_path" \
+                                "_BINARY_KERNEL_MODES_FILE_PATH_" \
+                                "${kernel_modes_file_full_path}" \
+                                            || { echo "Exiting..."; exit 1; }
+                fi
+            fi
+
             # SET SLURM SBATCH OPTIONS
 
             JOB_NAME="${output_filename}"
@@ -1142,6 +1241,13 @@ for overall_outer_loop_varying_parameter_value in \
 done
 
 # SUCCESSFUL COMPLETION OUTPUT
+
+if [ "$skipped_jobs_count" -gt 0 ]; then
+    warning_message="${skipped_jobs_count} job(s) not submitted; see the "
+    warning_message+="warnings above, also in '$(basename "$LOG_FILE_PATH")'."
+    echo "WARNING: $warning_message" >&2
+    log "WARNING" "$warning_message"
+fi
 
 # Construct the final message
 final_message="${CURRENT_SCRIPT_NAME} processes complete!"

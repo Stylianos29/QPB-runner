@@ -285,16 +285,28 @@ if [[ "$main_program_type" != "invert" ]]; then
     exit 1;
     }
 fi
-# Similarly, remove the line "BINARY_KERNEL_MODES_FILES_DIRECTORY=" if not in the
-# "kernel-modes" program. If in it, print by default only the kernel operator
-# type in the output filenames, since the modes do not depend on the overlap
-# operator method
-if [[ "$main_program_type" != "kernel-modes" ]]; then
-    input_file_edit='/^BINARY_KERNEL_MODES_FILES_DIRECTORY=/d'
-else
-    input_file_edit='s/^\(LIST_OF_NON_ITERABLE_PARAMETERS_INDICES_TO_BE_PRINTED='
-    input_file_edit+='\).*/\1(1)/'
-fi
+# Similarly, the line "BINARY_KERNEL_MODES_FILES_DIRECTORY=" is read only by
+# - the "kernel-modes" program, where it is the output directory of the modes
+#   files; print then by default only the kernel operator type in the output
+#   filenames, since the modes do not depend on the overlap operator method;
+# - the "KL" generic and invert programs, where it is an optional input: the
+#   modes files to load. Move it then among the inputs, with a comment.
+# Remove it from the input file of any other program.
+case "$overlap_operator_method_label" in
+    Kernel_modes)
+        input_file_edit='s/^\(LIST_OF_NON_ITERABLE_PARAMETERS_INDICES_TO_BE_'
+        input_file_edit+='PRINTED=\).*/\1(1)/'
+        ;;
+    KL|KL_invert)
+        input_file_edit='/^BINARY_KERNEL_MODES_FILES_DIRECTORY=/d
+/^GAUGE_LINKS_CONFIGURATIONS_DIRECTORY=/a\
+# Optional: the kernel-modes runner'"'"'s modes files (parent) directory\
+BINARY_KERNEL_MODES_FILES_DIRECTORY='
+        ;;
+    *)
+        input_file_edit='/^BINARY_KERNEL_MODES_FILES_DIRECTORY=/d'
+        ;;
+esac
 sed -i "$input_file_edit" "$copied_setup_file_full_path" || {
     error_message="Could not modify copied '$COPIED_SETUP_FILE_NAME' file.";
     termination_output "$error_message";

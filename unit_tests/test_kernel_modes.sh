@@ -346,4 +346,191 @@ test_write_kernel_modes_description() {
 }
 
 
+# Prints a filled parameters file of a generic "KL" main program, as made from
+# "KL_empty_parameters_file.ini"; the arguments override the gauge shifts, the
+# deflation k and the solver epsilon
+kl_parameters_file_contents() {
+    local gauge_shifts="${1:-0 0 0 0}"
+    local deflation_k="${2:-20}"
+    local solver_epsilon="${3:-1e-10}"
+    cat <<EOF
+Dimensions = 48 24 24 24;
+Random seed = 99523696;
+Conf = file;
+Conf format = raw_32;
+Conf file = /conf/conf_Nf0_b6p20_L24T48_apeN1a0p72.0024200;
+Number of vectors = 1;
+APE iterations = 0;
+APE alpha = 0.5;
+Gauge shifts = ${gauge_shifts};
+rho = 1;
+mass = 0.0;
+c_sw = 0.0;
+Dslash operator = Standard;
+KL class = 11;
+KL iters = 2;
+BC in time = +1.0;
+Solver epsilon = ${solver_epsilon};
+Solver max iters = 10000;
+Lanczos epsilon = 1e-6;
+Lanczos max iters = 1000;
+Lanczos max vectors = 256;
+Deflation k = ${deflation_k};
+Kernel modes file = _BINARY_KERNEL_MODES_FILE_PATH_;
+Scaling factor = 1.0;
+EOF
+}
+
+# Writes into "<test directory>/parent/<kernel subdirectory>" the description
+# of the modes file of configuration 0024200, made by "kernel-modes" with the
+# given gauge shifts rule and shifts; prints the modes file path
+write_parent_description() {
+    local gauge_shifts_rule="$1"
+    local gauge_shifts="$2"
+    local job_id="${3:-222}"
+    local parameters_file="${TEST_DIRECTORY}/kernel_modes.ini"
+    parameters_file_contents "1.0" "$gauge_shifts" > "$parameters_file"
+    local directory
+    directory="${TEST_DIRECTORY}/parent/$(kernel_modes_directory_name \
+        "$(kernel_modes_identity "$(\
+            kernel_modes_description_from_parameters_file \
+                        "$parameters_file" "$gauge_shifts_rule")")")"
+    mkdir -p "$directory"
+    local stem="${directory}/modes_conf_Nf0_b6p20_L24T48_apeN1a0p72.0024200"
+    write_kernel_modes_description "${stem}.txt" "$parameters_file" \
+        "$gauge_shifts_rule" "0024200" "6.20" "$job_id" "/bin/true" || return 1
+    echo "${stem}.dat"
+}
+
+
+test_extract_qpb_parameter_value_of_any() {
+    local parameters_file="${TEST_DIRECTORY}/any.ini"
+    kl_parameters_file_contents > "$parameters_file"
+    local output
+    output=$(extract_qpb_parameter_value_of_any "$parameters_file" \
+                                        "Inner solver epsilon|Solver epsilon")
+    [ "$output" == "1e-10" ] || { echo "ERROR: Got '$output'."; return 1; }
+    extract_qpb_parameter_value_of_any "$parameters_file" "a|b" > /dev/null \
+                        && { echo "ERROR: Absent keys were found."; return 1; }
+    return 0
+}
+
+
+test_kernel_identity_of_KL_parameters_files() {
+    # The same kernel, read from the parameters files of "kernel-modes", of a
+    # generic "KL" and of the "KL" invert main program
+    local kernel_modes_file="${TEST_DIRECTORY}/km.ini"
+    local kl_file="${TEST_DIRECTORY}/kl.ini"
+    local kl_invert_file="${TEST_DIRECTORY}/kl_invert.ini"
+    parameters_file_contents "1.0" > "$kernel_modes_file"
+    kl_parameters_file_contents > "$kl_file"
+    sed -e 's/^APE iterations = /Conf smearing type = APE;\nAPE smearing iterations = /' \
+        -e 's/^APE alpha = /APE smearing alpha = /' \
+        -e 's/^Solver epsilon = /Inner solver epsilon = /' \
+                                            "$kl_file" > "$kl_invert_file"
+
+    local identity file
+    identity=$(kernel_modes_identity "$(\
+        kernel_modes_description_from_parameters_file "$kernel_modes_file" \
+                                                                    "fixed")")
+    for file in "$kl_file" "$kl_invert_file"; do
+        compare_kernel_modes_identities "$identity" "$(kernel_modes_identity \
+            "$(kernel_modes_description_from_parameters_file "$file" \
+                                                    "fixed")")" || {
+            echo "ERROR: Other identity from '$(basename "$file")'."; return 1; }
+    done
+    grep -qx "CONF_SMEARING_TYPE=APE" <<< "$identity" || {
+        echo "ERROR: No APE smearing type."; return 1; }
+    return 0
+}
+
+
+test_check_qpb_parameters_line_length() {
+    check_qpb_parameters_line_length "Kernel modes file" "/short/path.dat" \
+                                || { echo "ERROR: Short line refused."; return 1; }
+    # "Kernel modes file = " (20) + value + ";" = 255 characters
+    local value
+    value="/$(printf 'x%.0s' {1..229}).dat"
+    check_qpb_parameters_line_length "Kernel modes file" "$value" \
+        2>/dev/null && { echo "ERROR: 255 characters accepted."; return 1; }
+    check_qpb_parameters_line_length "Kernel modes file" "${value/x/}" \
+        2>/dev/null || { echo "ERROR: 254 characters refused."; return 1; }
+    return 0
+}
+
+
+test_find_kernel_modes_file() (
+    slurm_job_is_active() { [ "$1" == "111" ]; }
+    rm -rf "${TEST_DIRECTORY}/parent"
+    local job_file="${TEST_DIRECTORY}/job.ini"
+    local parent="${TEST_DIRECTORY}/parent"
+    local output modes_file
+
+    # No modes file at all
+    kl_parameters_file_contents > "$job_file"
+    output=$(find_kernel_modes_file "$job_file" "fixed" "$parent" 2>&1) && {
+        echo "ERROR: Missing modes file accepted."; return 1; }
+    [[ "$output" == *"does not exist"* ]] || {
+        echo "ERROR: Got '$output'."; return 1; }
+
+    # Still being computed
+    modes_file=$(write_parent_description "fixed" "0 0 0 0" "111") || return 1
+    output=$(find_kernel_modes_file "$job_file" "fixed" "$parent" 2>&1) && {
+        echo "ERROR: Modes being computed accepted."; return 1; }
+    [[ "$output" == *"still being computed (SLURM job 111)"* ]] || {
+        echo "ERROR: Got '$output'."; return 1; }
+
+    # Complete: found
+    modes_file=$(write_parent_description "fixed" "0 0 0 0") || return 1
+    touch "$modes_file"
+    output=$(find_kernel_modes_file "$job_file" "fixed" "$parent" 2>/dev/null) \
+                    || { echo "ERROR: Usable modes file refused."; return 1; }
+    [ "$output" == "$modes_file" ] || { echo "ERROR: Got '$output'."; return 1; }
+
+    # Too few modes for the deflation k
+    kl_parameters_file_contents "0 0 0 0" "80" > "$job_file"
+    output=$(find_kernel_modes_file "$job_file" "fixed" "$parent" 2>&1) && {
+        echo "ERROR: Too few modes accepted."; return 1; }
+    [[ "$output" == *"holds 64 modes, fewer than the Deflation k = 80"* ]] || {
+        echo "ERROR: Got '$output'."; return 1; }
+
+    # Accuracy not guaranteed: submitted, with a warning
+    kl_parameters_file_contents "0 0 0 0" "20" "1e-20" > "$job_file"
+    output=$(find_kernel_modes_file "$job_file" "fixed" "$parent" 2>&1) || {
+        echo "ERROR: Job refused for its accuracy."; return 1; }
+    [[ "$output" == *"does not guarantee"*"$modes_file" ]] || {
+        echo "ERROR: Got '$output'."; return 1; }
+
+    # Description edited by hand
+    kl_parameters_file_contents > "$job_file"
+    sed -i 's/^RHO_VALUE=1$/RHO_VALUE=1.5/' "${modes_file%.dat}.txt"
+    output=$(find_kernel_modes_file "$job_file" "fixed" "$parent" 2>&1) && {
+        echo "ERROR: Edited description accepted."; return 1; }
+    [[ "$output" == *"moved or edited by hand"*"RHO_VALUE: '1.5' vs '1'"* ]] \
+                            || { echo "ERROR: Got '$output'."; return 1; }
+
+    # No description
+    rm -f "${modes_file%.dat}.txt"
+    output=$(find_kernel_modes_file "$job_file" "fixed" "$parent" 2>&1) && {
+        echo "ERROR: Undescribed modes file accepted."; return 1; }
+    [[ "$output" == *"has no description file"* ]] || {
+        echo "ERROR: Got '$output'."; return 1; }
+
+    # "auto" shifts: the same subdirectory, but the shifts actually used differ
+    modes_file=$(write_parent_description "auto" "26 9 15 14") || return 1
+    touch "$modes_file"
+    kl_parameters_file_contents "26 9 15 14" > "$job_file"
+    find_kernel_modes_file "$job_file" "auto" "$parent" > /dev/null 2>&1 || {
+        echo "ERROR: Same auto shifts refused."; return 1; }
+    kl_parameters_file_contents "1 2 3 4" > "$job_file"
+    output=$(find_kernel_modes_file "$job_file" "auto" "$parent" 2>&1) && {
+        echo "ERROR: Other auto shifts accepted."; return 1; }
+    [[ "$output" == *"GAUGE_SHIFTS: '26 9 15 14' vs '1 2 3 4'"* ]] || {
+        echo "ERROR: Got '$output'."; return 1; }
+
+    rm -rf "${TEST_DIRECTORY}/parent"
+    return 0
+)
+
+
 unittest $unittest_option

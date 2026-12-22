@@ -29,6 +29,11 @@
 # description in it must have the same "kernel identity" (see
 # "kernel_modes_identity").
 #
+# The "KL" generic and invert main programs (overlap-kl-pfrac) can load these
+# modes. Given the same parent directory, "scan.sh" finds the modes file of each
+# of their jobs from the kernel and configuration of the job, and checks its
+# description (see "find_kernel_modes_file").
+#
 # A modes file is complete once it exists, since qpb writes it to
 # "<name>.dat.tmp" and renames it only when complete. A description with no
 # modes file belongs to a job still queued or running, or to one that failed.
@@ -48,7 +53,11 @@ KERNEL_MODES_FILENAME_PREFIX="modes_"
 # The description keys, in the order they are written, with the key of the
 # qpb parameters file each one is read from and its kind: "number" values are
 # normalized, "integers" values (gauge shifts, dimensions) have their
-# whitespace normalized, "string" values are kept as they are
+# whitespace normalized, "string" values are kept as they are. Alternative qpb
+# keys are separated by "|": the generic "KL" main programs read the APE
+# smearing from "APE iterations" and "APE alpha", while the "kernel-modes" and
+# the "invert" main programs read "Conf smearing type" and then, e.g.,
+# "APE smearing iterations"
 KERNEL_MODES_DESCRIPTION_KEYS=(
         "GAUGE_LINKS_CONFIGURATION_FILE" \
         "CONF_FORMAT" \
@@ -73,8 +82,8 @@ declare -A KERNEL_MODES_DESCRIPTION_QPB_KEYS_DICTIONARY=(
         ["RHO_VALUE"]="rho"
         ["CLOVER_TERM_COEFFICIENT"]="c_sw"
         ["CONF_SMEARING_TYPE"]="Conf smearing type"
-        ["APE_ITERATIONS"]="APE smearing iterations"
-        ["APE_ALPHA"]="APE smearing alpha"
+        ["APE_ITERATIONS"]="APE smearing iterations|APE iterations"
+        ["APE_ALPHA"]="APE smearing alpha|APE alpha"
         ["BC_IN_TIME"]="BC in time"
         ["GAUGE_SHIFTS"]="Gauge shifts"
         ["NUMBER_OF_MODES"]="Number of modes"
@@ -160,6 +169,37 @@ extract_qpb_parameter_value() {
 }
 
 
+extract_qpb_parameter_value_of_any() {
+:   '
+    Function: extract_qpb_parameter_value_of_any
+
+    Description:
+    Prints the value of the first of several alternative keys present in a
+    qpb parameters file (see "extract_qpb_parameter_value").
+
+    Parameters:
+    1. parameters_file: The qpb parameters file.
+    2. keys: The alternative keys, separated by "|", e.g.
+       "Inner solver epsilon|Solver epsilon".
+
+    Returns:
+    - 0 and the value of the first key present exactly once.
+    - 1 and nothing, if there is none.
+    '
+
+    local parameters_file="$1"
+    local keys="$2"
+
+    local -a alternative_keys
+    IFS='|' read -r -a alternative_keys <<< "$keys"
+    local key
+    for key in "${alternative_keys[@]}"; do
+        extract_qpb_parameter_value "$parameters_file" "$key" && return 0
+    done
+    return 1
+}
+
+
 normalize_number() {
 :   '
     Function: normalize_number
@@ -218,6 +258,12 @@ kernel_modes_description_from_parameters_file() {
     whose value is still a placeholder (e.g. "_GAUGE_SHIFTS_" in a template)
     or that are absent are left out.
 
+    It also reads the parameters files of the "KL" generic and invert main
+    programs, which build the same kernel from the same values, so that their
+    kernel identity can be compared with that of the modes files. The generic
+    ones smear with APE only, and have no "Conf smearing type" key: it is then
+    taken to be "APE".
+
     Parameters:
     1. parameters_file: The qpb parameters file.
     2. gauge_shifts_rule: "auto" or "fixed", written as "GAUGE_SHIFTS_RULE".
@@ -233,8 +279,16 @@ kernel_modes_description_from_parameters_file() {
     local key qpb_key value
     for key in "${KERNEL_MODES_DESCRIPTION_KEYS[@]}"; do
         qpb_key="${KERNEL_MODES_DESCRIPTION_QPB_KEYS_DICTIONARY[$key]}"
-        value=$(extract_qpb_parameter_value "$parameters_file" "$qpb_key") \
-                                                                    || continue
+        if ! value=$(extract_qpb_parameter_value_of_any "$parameters_file" \
+                                                            "$qpb_key"); then
+            if [ "$key" == "CONF_SMEARING_TYPE" ] \
+                && extract_qpb_parameter_value "$parameters_file" \
+                                        "APE iterations" > /dev/null; then
+                value="APE"
+            else
+                continue
+            fi
+        fi
         # Skip unfilled placeholders
         [[ "$value" =~ ^_[A-Z0-9_]+_$ ]] && continue
 
@@ -578,6 +632,185 @@ kernel_modes_job_is_needed() {
     echo "WARNING: $warning_message" >&2
     log "WARNING" "$warning_message"
     return 1
+}
+
+
+check_qpb_parameters_line_length() {
+:   '
+    Function: check_qpb_parameters_line_length
+
+    Description:
+    Checks that the line "<key> = <value>;" of a qpb parameters file is short
+    enough for qpb, which reads lines of at most 255 characters, the newline
+    included.
+
+    Parameters:
+    1. key: The key, e.g. "Kernel modes file".
+    2. value: The value.
+
+    Returns:
+    - 0 if the line is at most 254 characters long.
+    - 1, with an error message, otherwise.
+    '
+
+    local key="$1"
+    local value="$2"
+
+    local line="${key} = ${value};"
+    if [ "${#line}" -gt 254 ]; then
+        local error_message="The line '${line}' of the parameters file would "
+        error_message+="be longer than the 254 characters qpb can read. Use a "
+        error_message+="shorter path."
+        termination_output "$error_message"
+        return 1
+    fi
+    return 0
+}
+
+
+find_kernel_modes_file() {
+:   '
+    Function: find_kernel_modes_file
+
+    Description:
+    Finds the modes file that a job of a "KL" generic or invert main program
+    is to load, and checks that it can, before the job is submitted. The file
+    is "<parent directory>/<kernel subdirectory>/modes_<configuration file
+    name>.dat", where the subdirectory is named after the kernel of the job,
+    read from its filled parameters file, exactly as for the "kernel-modes"
+    main program that wrote it. The job is to be skipped, with a warning, if:
+    - the modes file does not exist (also if its job is still queued or
+      running);
+    - it has no description file;
+    - its description has another kernel identity, other gauge shifts, or
+      other lattice dimensions than the job (only possible if files were
+      moved or edited by hand);
+    - it holds fewer modes than the "Deflation k" of the job.
+    If the modes are not known to be accurate enough for the job, it only
+    warns: qpb itself checks, when it loads them, that each mode has
+    ||X v - lambda v|| / |lambda| <= sqrt(inner solver epsilon), which the
+    stored "KERNEL_MODES_EPSILON" guarantees only if it is not larger.
+
+    Parameters:
+    1. parameters_file: The filled qpb parameters file of the job.
+    2. gauge_shifts_rule: "auto" or "fixed".
+    3. kernel_modes_parent_directory: The parent of the kernel subdirectories.
+
+    Returns:
+    - 0 and the modes file path, if the job can load it.
+    - 1, with a warning, if the job is to be skipped.
+    - 2, with an error message, if the parameters file cannot be read.
+    '
+
+    local parameters_file="$1"
+    local gauge_shifts_rule="$2"
+    local kernel_modes_parent_directory="$3"
+
+    local job_description job_identity directory_name configuration_file
+    job_description=$(kernel_modes_description_from_parameters_file \
+                        "$parameters_file" "$gauge_shifts_rule") || return 2
+    job_identity=$(kernel_modes_identity "$job_description")
+    directory_name=$(kernel_modes_directory_name "$job_identity") || return 2
+    configuration_file=$(kernel_modes_description_value "$job_description" \
+                                            "GAUGE_LINKS_CONFIGURATION_FILE")
+    if [ -z "$configuration_file" ]; then
+        termination_output "No configuration file in '${parameters_file}'."
+        return 2
+    fi
+
+    local modes_files_stem="${kernel_modes_parent_directory}/${directory_name}/"
+    modes_files_stem+=$(kernel_modes_file_stem "$configuration_file")
+    local modes_file="${modes_files_stem}.dat"
+    local description_file="${modes_files_stem}.txt"
+
+    local warning_message="" warning_details="" stored_description job_id
+    if [ ! -e "$modes_file" ]; then
+        if [ -f "$description_file" ]; then
+            job_id=$(kernel_modes_description_value \
+                                "$(< "$description_file")" "SLURM_JOB_ID")
+        fi
+        if slurm_job_is_active "$job_id"; then
+            warning_message="Kernel modes file '${modes_file}' is still being "
+            warning_message+="computed (SLURM job ${job_id})"
+        else
+            warning_message="Kernel modes file '${modes_file}' does not "
+            warning_message+="exist (compute it with the 'kernel-modes' main "
+            warning_message+="program first)"
+        fi
+
+    elif [ ! -f "$description_file" ]; then
+        warning_message="Kernel modes file '${modes_file}' has no description "
+        warning_message+="file, so its kernel cannot be checked"
+
+    else
+        stored_description=$(< "$description_file")
+        local differences key job_value stored_value
+        differences=$(compare_kernel_modes_identities \
+                            "$(kernel_modes_identity "$stored_description")" \
+                                                            "$job_identity")
+        for key in "GAUGE_SHIFTS" "LATTICE_DIMENSIONS"; do
+            job_value=$(kernel_modes_description_value "$job_description" \
+                                                                    "$key")
+            stored_value=$(kernel_modes_description_value \
+                                                "$stored_description" "$key")
+            if [ "$job_value" != "$stored_value" ]; then
+                differences+=$'\n'"${key}: '${stored_value:-(none)}' vs "
+                differences+="'${job_value:-(none)}'"
+            fi
+        done
+        differences="${differences#$'\n'}"
+
+        local deflation_k stored_modes
+        deflation_k=$(extract_qpb_parameter_value "$parameters_file" \
+                                                            "Deflation k")
+        stored_modes=$(kernel_modes_description_value "$stored_description" \
+                                                            "NUMBER_OF_MODES")
+
+        if [ -n "$differences" ]; then
+            warning_message="Kernel modes file '${modes_file}' is described as "
+            warning_message+="the modes of another kernel or lattice; it was "
+            warning_message+="probably moved or edited by hand"
+            warning_details="Differences (that file vs this job):\n"
+            warning_details+="${differences}"
+        elif awk -v stored="$stored_modes" -v wanted="$deflation_k" \
+                        'BEGIN { exit !(stored + 0 < wanted + 0) }'; then
+            warning_message="Kernel modes file '${modes_file}' holds "
+            warning_message+="${stored_modes} modes, fewer than the Deflation "
+            warning_message+="k = ${deflation_k} of the job"
+        fi
+    fi
+
+    if [ -n "$warning_message" ]; then
+        warning_message+="; the job using parameters file "
+        warning_message+="'$(basename "$parameters_file")' is skipped."
+        if [ -n "$warning_details" ]; then
+            warning_message+="\n${warning_details}"
+        fi
+        echo -e "WARNING: $warning_message" >&2
+        log "WARNING" "$warning_message"
+        return 1
+    fi
+
+    # The accuracy is only warned about; qpb checks the actual residuals
+    local inner_solver_epsilon stored_epsilon
+    inner_solver_epsilon=$(extract_qpb_parameter_value_of_any \
+                    "$parameters_file" "Inner solver epsilon|Solver epsilon")
+    stored_epsilon=$(kernel_modes_description_value "$stored_description" \
+                                                    "KERNEL_MODES_EPSILON")
+    if awk -v stored="$stored_epsilon" -v inner="$inner_solver_epsilon" \
+                    'BEGIN { exit !(stored + 0 > sqrt(inner + 0)) }'; then
+        warning_message="The modes of '${modes_file}' are accurate to "
+        warning_message+="${stored_epsilon}, which does not guarantee the "
+        warning_message+="sqrt(${inner_solver_epsilon}) the job using "
+        warning_message+="parameters file '$(basename "$parameters_file")' "
+        warning_message+="requires; qpb will stop the job if a mode falls "
+        warning_message+="short of it. The job is submitted."
+        echo "WARNING: $warning_message" >&2
+        log "WARNING" "$warning_message"
+    fi
+
+    echo "$modes_file"
+    return 0
 }
 
 

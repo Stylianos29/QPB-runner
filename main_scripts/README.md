@@ -97,6 +97,10 @@ for "Zolotarev" they sit right after `LANCZOS_MAX_ITERATIONS`:
 - `DEFLATION_K` (default `0`, i.e. deflation off): the number of low modes of
   X^2 deflated; assign a positive integer to activate deflation.
 
+The "KL" generic and invert main programs can also load these modes from the
+files of the "kernel-modes" main program instead of building them with
+Lanczos; see "Loading stored kernel modes" below.
+
 The "KL" invert main program also adds, after all its other iterable
 parameters:
 - `PRECONDITIONER_SCALING_FACTOR` (default `1.0`): mu of both preconditioner
@@ -255,6 +259,57 @@ description file.
 
 The parameters files and log files of the jobs are named like those of the
 other main programs, from the parameters requested to be printed.
+
+#### Loading stored kernel modes
+The "KL" generic and invert main programs (overlap-kl-pfrac) can load the
+modes files of the "kernel-modes" main program instead of building the
+`DEFLATION_K` lowest modes with Lanczos. Their `input.txt` has, among the
+inputs, the same line, here optional: set it to the **same parent directory**
+as in the "kernel-modes" runner, not to a kernel subdirectory:
+```
+BINARY_KERNEL_MODES_FILES_DIRECTORY="/nvme/h/cy22sg1/scratch/kernel_modes_files"
+```
+Left empty, nothing changes: the "Kernel modes file" line is removed from the
+parameters files, and the programs build the modes with Lanczos, as before. Set,
+for each job with a positive `DEFLATION_K`, `scan.sh`:
+1. reads the kernel of the job (kernel operator type, `RHO_VALUE`,
+   `CLOVER_TERM_COEFFICIENT`, APE smearing, BC in time, gauge shifts rule) from
+   its parameters file, and names the kernel subdirectory exactly as the
+   "kernel-modes" runner does. So a scan varying `RHO_VALUE`, for instance,
+   finds the modes of each value in its own subdirectory;
+2. writes `<parent>/<kernel subdirectory>/modes_<configuration file name>.dat`
+   on the "Kernel modes file" line of the job;
+3. skips the job, with a warning, and removes its parameters file, if:
+   - the modes file does not exist, or is still being computed;
+   - it has no description file;
+   - its description has another kernel, other gauge shifts, or other lattice
+     dimensions than the job, which happens only if files were moved or
+     edited by hand;
+   - it holds fewer modes than `DEFLATION_K`.
+4. only warns, and submits the job, if the stored `KERNEL_MODES_EPSILON` is
+   larger than the square root of `SOLVER_INNER_EPSILON`: qpb then checks,
+   when it loads the modes, that each of them is accurate enough, and stops the
+   job otherwise.
+
+The number of jobs skipped is printed at the end. Jobs with `DEFLATION_K` equal
+to 0 load no modes, and have no "Kernel modes file" line.
+
+The gauge shifts must match too: modes computed with `GAUGE_SHIFTS="auto"`
+serve only "KL" jobs with `GAUGE_SHIFTS="auto"`, which derive the same shifts
+for the same configuration, and modes computed with fixed shifts only jobs with
+the same fixed shifts. Note the different defaults: `"0 0 0 0"` for the
+"kernel-modes" and "invert" main programs, `"14 7 6 2"` for the generic ones.
+
+With the modes loaded, `LANCZOS_EPSILON`, `LANCZOS_MAX_ITERATIONS`, and
+`DEFLATION_LANCZOS_MAX_VECTORS` have no effect. The log of each job prints the
+"Kernel modes file" and the eigenvalue and residual of each mode loaded. A qpb
+executable from a branch predating the "Kernel modes file" key ignores it and
+runs Lanczos instead, printing no such lines, and so do the older overlap-kl
+main programs, whose runners are "KL" runners too.
+
+A runner set up before this feature has no "Kernel modes file" line in its
+`_params.ini_`; `scan.sh` then stops if `BINARY_KERNEL_MODES_FILES_DIRECTORY` is
+set. Run `./update.sh` in it first, which also resets `input.txt`.
 
 ########################### PARAMETERS SPECIFICATION ###########################
 
