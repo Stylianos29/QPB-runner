@@ -445,6 +445,70 @@ test_kernel_identity_of_KL_parameters_files() {
 }
 
 
+test_main_program_can_load_kernel_modes() {
+    local label
+    for label in KL KL_invert Zolotarev Zolotarev_invert Chebyshev \
+                        Chebyshev_invert Neuberger Neuberger_invert; do
+        main_program_can_load_kernel_modes "$label" || {
+            echo "ERROR: '$label' cannot load."; return 1; }
+    done
+    for label in Kernel_modes KL_eigens Bare Bare_invert Bare_eigens ""; do
+        main_program_can_load_kernel_modes "$label" && {
+            echo "ERROR: '$label' can load."; return 1; }
+    done
+    return 0
+}
+
+
+test_kernel_modes_loading_templates() {
+    # The empty parameters files of the programs that can load kernel modes
+    # files, and only these and that of "kernel-modes", have the line to fill;
+    # filled with the same values, all have the kernel identity of the
+    # "kernel-modes" one
+    local templates_directory="../main_scripts/parameters_files"
+    local fill=(-e 's|_LATTICE_DIMENSIONS_|48 24 24 24|'
+        -e 's|_CONF_FORMAT_|raw_32|'
+        -e 's|_GAUGE_LINKS_CONFIGURATION_FILE_FULL_PATH_|/conf/conf.0024200|'
+        -e 's|_APE_ITERATIONS_|3|' -e 's|_APE_ALPHA_|0.72|'
+        -e 's|_GAUGE_SHIFTS_|1 2 3 4|' -e 's|_RHO_VALUE_|1.5|'
+        -e 's|_CLOVER_TERM_COEFFICIENT_|1|'
+        -e 's|_KERNEL_OPERATOR_TYPE_|Brillouin|')
+    local filled="${TEST_DIRECTORY}/filled.ini"
+    local identity
+    sed "${fill[@]}" \
+        "${templates_directory}/Kernel_modes_empty_parameters_file.ini" \
+                                                                > "$filled"
+    identity=$(kernel_modes_identity "$(\
+        kernel_modes_description_from_parameters_file "$filled" "fixed")")
+    grep -qx "APE_ALPHA=0.72" <<< "$identity" \
+        && grep -qx "CONF_SMEARING_TYPE=APE" <<< "$identity" \
+        && grep -qx "KERNEL_OPERATOR_TYPE=Brillouin" <<< "$identity" || {
+            echo "ERROR: Unexpected identity '$identity'."; return 1; }
+
+    local line="^Kernel modes file = _BINARY_KERNEL_MODES_FILE_PATH_;$"
+    local template label count
+    for template in "${templates_directory}"/*_empty_parameters_file.ini; do
+        label=$(basename "$template" _empty_parameters_file.ini)
+        count=$(grep -c "$line" "$template")
+        if [ "$label" == "Kernel_modes" ]; then
+            continue
+        elif ! main_program_can_load_kernel_modes "$label"; then
+            [ "$count" == "0" ] || {
+                echo "ERROR: '$label' has the line."; return 1; }
+            continue
+        fi
+        [ "$count" == "1" ] || {
+            echo "ERROR: '$label' has the line ${count} times."; return 1; }
+        sed "${fill[@]}" "$template" > "$filled"
+        compare_kernel_modes_identities "$identity" "$(kernel_modes_identity \
+            "$(kernel_modes_description_from_parameters_file "$filled" \
+                                                            "fixed")")" || {
+            echo "ERROR: Other identity from '$label'."; return 1; }
+    done
+    return 0
+}
+
+
 test_check_qpb_parameters_line_length() {
     check_qpb_parameters_line_length "Kernel modes file" "/short/path.dat" \
                                 || { echo "ERROR: Short line refused."; return 1; }
@@ -485,7 +549,8 @@ test_find_kernel_modes_file() (
     touch "$modes_file"
     output=$(find_kernel_modes_file "$job_file" "fixed" "$parent" 2>/dev/null) \
                     || { echo "ERROR: Usable modes file refused."; return 1; }
-    [ "$output" == "$modes_file" ] || { echo "ERROR: Got '$output'."; return 1; }
+    [ "$output" == "$modes_file" ] || {
+        echo "ERROR: Got '$output'."; return 1; }
 
     # Too few modes for the deflation k
     kl_parameters_file_contents "0 0 0 0" "80" > "$job_file"
@@ -499,6 +564,20 @@ test_find_kernel_modes_file() (
     output=$(find_kernel_modes_file "$job_file" "fixed" "$parent" 2>&1) || {
         echo "ERROR: Job refused for its accuracy."; return 1; }
     [[ "$output" == *"does not guarantee"*"$modes_file" ]] || {
+        echo "ERROR: Got '$output'."; return 1; }
+
+    # A program that does not deflate (no "Deflation k", e.g. "Chebyshev"):
+    # neither the number nor the accuracy of the modes is checked
+    kl_parameters_file_contents "0 0 0 0" "80" "1e-20" \
+                | sed '/^Deflation k = /d' > "$job_file"
+    output=$(find_kernel_modes_file "$job_file" "fixed" "$parent" 2>&1) || {
+        echo "ERROR: Job of a program without deflation refused."; return 1; }
+    [ "$output" == "$modes_file" ] || {
+        echo "ERROR: Got '$output'."; return 1; }
+    sed -i '/^Solver epsilon = /d' "$job_file"
+    output=$(find_kernel_modes_file "$job_file" "fixed" "$parent" 2>&1) || {
+        echo "ERROR: Job without solver refused."; return 1; }
+    [ "$output" == "$modes_file" ] || {
         echo "ERROR: Got '$output'."; return 1; }
 
     # Description edited by hand

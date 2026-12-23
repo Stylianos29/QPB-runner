@@ -289,24 +289,21 @@ fi
 # - the "kernel-modes" program, where it is the output directory of the modes
 #   files; print then by default only the kernel operator type in the output
 #   filenames, since the modes do not depend on the overlap operator method;
-# - the "KL" generic and invert programs, where it is an optional input: the
-#   modes files to load. Move it then among the inputs, with a comment.
+# - the programs that can load the modes files (see
+#   "KERNEL_MODES_LOADING_MAIN_PROGRAM_LABELS"), where it is an optional input.
+#   Move it then among the inputs, with a comment.
 # Remove it from the input file of any other program.
-case "$overlap_operator_method_label" in
-    Kernel_modes)
-        input_file_edit='s/^\(LIST_OF_NON_ITERABLE_PARAMETERS_INDICES_TO_BE_'
-        input_file_edit+='PRINTED=\).*/\1(1)/'
-        ;;
-    KL|KL_invert)
-        input_file_edit='/^BINARY_KERNEL_MODES_FILES_DIRECTORY=/d
+if [[ "$overlap_operator_method_label" == "Kernel_modes" ]]; then
+    input_file_edit='s/^\(LIST_OF_NON_ITERABLE_PARAMETERS_INDICES_TO_BE_'
+    input_file_edit+='PRINTED=\).*/\1(1)/'
+elif main_program_can_load_kernel_modes "$overlap_operator_method_label"; then
+    input_file_edit='/^BINARY_KERNEL_MODES_FILES_DIRECTORY=/d
 /^GAUGE_LINKS_CONFIGURATIONS_DIRECTORY=/a\
 # Optional: the kernel-modes runner'"'"'s modes files (parent) directory\
 BINARY_KERNEL_MODES_FILES_DIRECTORY='
-        ;;
-    *)
-        input_file_edit='/^BINARY_KERNEL_MODES_FILES_DIRECTORY=/d'
-        ;;
-esac
+else
+    input_file_edit='/^BINARY_KERNEL_MODES_FILES_DIRECTORY=/d'
+fi
 sed -i "$input_file_edit" "$copied_setup_file_full_path" || {
     error_message="Could not modify copied '$COPIED_SETUP_FILE_NAME' file.";
     termination_output "$error_message";

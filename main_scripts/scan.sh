@@ -44,11 +44,12 @@
 # before any job is submitted, and a job whose modes file exists or is still
 # being computed is skipped, with a warning.
 #
-# The "KL" generic and invert main programs can load these modes files instead
-# of building the modes with Lanczos: if "BINARY_KERNEL_MODES_FILES_DIRECTORY"
-# is set, the modes file of each job with a positive "Deflation k" is found from
-# its kernel and configuration and checked, and the job is skipped, with a
-# warning, if it cannot load it.
+# The "KL", "Zolotarev", "Chebyshev" and "Neuberger" generic and invert main
+# programs can be given these modes files to load (qpb reads them in the "KL"
+# ones only so far): if "BINARY_KERNEL_MODES_FILES_DIRECTORY" is set, the modes
+# file of each job, unless its "Deflation k" is 0, is found from its kernel and
+# configuration and checked, and the job is skipped, with a warning, if it
+# cannot load it.
 #
 # Options:
 #   -r, --remove  Delete every file already in the parameters files and log
@@ -398,27 +399,26 @@ case "${CONF_FORMAT}" in
 esac
 log "INFO" "Valid 'CONF_FORMAT' value '${CONF_FORMAT}' was passed."
 
-# CHECK KERNEL MODES FILES TO LOAD (KL generic and invert main programs)
+# CHECK KERNEL MODES FILES TO LOAD
 
-# NOTE: For these programs "BINARY_KERNEL_MODES_FILES_DIRECTORY" is optional:
-# the parent directory of the modes files written by the "kernel-modes" main
-# program, to be loaded instead of building the modes with Lanczos. Left empty
-# (or unset, by an input file predating it), nothing changes.
+# NOTE: For the main programs that can load kernel modes files (see
+# "KERNEL_MODES_LOADING_MAIN_PROGRAM_LABELS"), the
+# "BINARY_KERNEL_MODES_FILES_DIRECTORY" is optional: the parent directory of the
+# modes files written by the "kernel-modes" main program, to be loaded instead
+# of building the modes with Lanczos. Left empty (or unset, by an input file
+# predating it), nothing changes.
 LOAD_KERNEL_MODES="False"
-case "${overlap_operator_method_label}" in
-    KL|KL_invert)
-        if [ -n "${BINARY_KERNEL_MODES_FILES_DIRECTORY}" ]; then
-            error_message="Invalid kernel modes files parent directory."
-            check_if_directory_exists "$BINARY_KERNEL_MODES_FILES_DIRECTORY" \
+if main_program_can_load_kernel_modes "${overlap_operator_method_label}" \
+                && [ -n "${BINARY_KERNEL_MODES_FILES_DIRECTORY}" ]; then
+    error_message="Invalid kernel modes files parent directory."
+    check_if_directory_exists "$BINARY_KERNEL_MODES_FILES_DIRECTORY" \
                                                 "$error_message" || exit 1
-            BINARY_KERNEL_MODES_FILES_DIRECTORY=$(realpath \
+    BINARY_KERNEL_MODES_FILES_DIRECTORY=$(realpath \
                                     "$BINARY_KERNEL_MODES_FILES_DIRECTORY")
-            LOAD_KERNEL_MODES="True"
-            log "INFO" "The kernel modes files will be loaded from "\
+    LOAD_KERNEL_MODES="True"
+    log "INFO" "The kernel modes files will be loaded from "\
 "'${BINARY_KERNEL_MODES_FILES_DIRECTORY}'."
-        fi
-        ;;
-esac
+fi
 
 # ESTABLISH VARYING ITERABLE PARAMETERS SET OF VALUES
 
@@ -866,39 +866,38 @@ fi
 
 log "INFO" "Parameters files template was partially filled."
 
-# PREPARE LOADING OF KERNEL MODES FILES (KL generic and invert main programs)
+# PREPARE LOADING OF KERNEL MODES FILES
 
 # Without kernel modes files to load, the "Kernel modes file" line goes, and
-# the program builds the modes with Lanczos, as before. With them, it is filled
-# in per job, since the kernel and the configuration may vary
-case "${overlap_operator_method_label}" in
-    KL|KL_invert)
-        if [ "$LOAD_KERNEL_MODES" == "False" ]; then
-            sed -i '/^Kernel modes file = /d' \
+# the program builds the modes, if any, as before. With them, it is filled in
+# per job, since the kernel and the configuration may vary
+if main_program_can_load_kernel_modes "${overlap_operator_method_label}"; then
+    if [ "$LOAD_KERNEL_MODES" == "False" ]; then
+        sed -i '/^Kernel modes file = /d' \
                                     "$TEMPLATE_PARAMETERS_FILE_FULL_PATH" || {
-                termination_output "Could not modify the template parameters "\
-"file.";
-                exit 1;
-                }
-        elif ! grep -q "_BINARY_KERNEL_MODES_FILE_PATH_" \
+            termination_output "Could not modify the template parameters file."
+            exit 1;
+            }
+    elif ! grep -q "_BINARY_KERNEL_MODES_FILE_PATH_" \
                                 "$TEMPLATE_PARAMETERS_FILE_FULL_PATH"; then
-            ERROR_MESSAGE="The empty parameters file has no 'Kernel modes "
-            ERROR_MESSAGE+="file' line to fill; it predates the loading of "
-            ERROR_MESSAGE+="kernel modes files. Run './update.sh' (which also "
-            ERROR_MESSAGE+="resets 'input.txt'), or leave "
-            ERROR_MESSAGE+="'BINARY_KERNEL_MODES_FILES_DIRECTORY' empty."
-            termination_output "${ERROR_MESSAGE}"
-            exit 1
-        elif [[ " ${varying_iterable_parameters_names_array[*]} " \
+        ERROR_MESSAGE="The empty parameters file has no 'Kernel modes file' "
+        ERROR_MESSAGE+="line to fill; it predates the loading of kernel modes "
+        ERROR_MESSAGE+="files. Run './update.sh' (which also resets "
+        ERROR_MESSAGE+="'input.txt'), or leave "
+        ERROR_MESSAGE+="'BINARY_KERNEL_MODES_FILES_DIRECTORY' empty."
+        termination_output "${ERROR_MESSAGE}"
+        exit 1
+    # Only for the programs that deflate
+    elif [[ " ${iterable_parameters_names_array[*]} " == *" DEFLATION_K "* \
+        && " ${varying_iterable_parameters_names_array[*]} " \
                     != *" DEFLATION_K "* ]] && [ "$DEFLATION_K" == "0" ]; then
-            warning_message="'BINARY_KERNEL_MODES_FILES_DIRECTORY' is set, but "
-            warning_message+="'DEFLATION_K' is 0: no modes are deflated, so "
-            warning_message+="none are loaded."
-            echo "WARNING: $warning_message" >&2
-            log "WARNING" "$warning_message"
-        fi
-        ;;
-esac
+        warning_message="'BINARY_KERNEL_MODES_FILES_DIRECTORY' is set, but "
+        warning_message+="'DEFLATION_K' is 0: no modes are deflated, so none "
+        warning_message+="are loaded."
+        echo "WARNING: $warning_message" >&2
+        log "WARNING" "$warning_message"
+    fi
+fi
 
 # CREATE AND CHECK KERNEL MODES FILES DIRECTORY
 
@@ -1136,15 +1135,16 @@ for overall_outer_loop_varying_parameter_value in \
                                             || { echo "Exiting..."; exit 1; }
             fi
 
-            # For the "KL" generic and invert main programs, the modes file to
-            # load, if any. It is found from the kernel and configuration of
-            # this job, read from its filled parameters file, and the job is
-            # skipped, with a warning, if it cannot load it; its parameters file
-            # is then removed, so that only submitted jobs leave one
+            # The modes file to load, if any. It is found from the kernel and
+            # configuration of this job, read from its filled parameters file,
+            # and the job is skipped, with a warning, if it cannot load it; its
+            # parameters file is then removed, so that only submitted jobs
+            # leave one. A program that deflates loads no modes when its
+            # "Deflation k" is 0; one that does not has no "Deflation k"
             if [ "$LOAD_KERNEL_MODES" == "True" ]; then
-                deflation_k=$(normalize_number "$(\
-                    extract_qpb_parameter_value \
-                        "$filled_parameters_file_full_path" "Deflation k")")
+                deflation_k=$(extract_qpb_parameter_value \
+                    "$filled_parameters_file_full_path" "Deflation k") \
+                    && deflation_k=$(normalize_number "$deflation_k")
                 if [ "$deflation_k" == "0" ]; then
                     sed -i '/^Kernel modes file = /d' \
                                     "$filled_parameters_file_full_path" || {

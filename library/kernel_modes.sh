@@ -29,9 +29,10 @@
 # description in it must have the same "kernel identity" (see
 # "kernel_modes_identity").
 #
-# The "KL" generic and invert main programs (overlap-kl-pfrac) can load these
-# modes. Given the same parent directory, "scan.sh" finds the modes file of each
-# of their jobs from the kernel and configuration of the job, and checks its
+# The overlap main programs listed in "KERNEL_MODES_LOADING_MAIN_PROGRAM_LABELS"
+# can load these modes, since they build the same kernel from the same values.
+# Given the same parent directory, "scan.sh" finds the modes file of each of
+# their jobs from the kernel and configuration of the job, and checks its
 # description (see "find_kernel_modes_file").
 #
 # A modes file is complete once it exists, since qpb writes it to
@@ -50,11 +51,27 @@ KERNEL_MODES_SH_INCLUDED=1
 # Prefix of the modes and description filenames
 KERNEL_MODES_FILENAME_PREFIX="modes_"
 
+# The main programs, by label (see "main_program_label"), whose parameters files
+# have a "Kernel modes file" line, filled in by "scan.sh" when kernel modes
+# files are to be loaded. qpb reads it in the "KL" generic and invert main
+# programs (overlap-kl-pfrac) only so far; the others ignore it until they are
+# adjusted to read it too, and build their modes, if any, as before
+KERNEL_MODES_LOADING_MAIN_PROGRAM_LABELS=(
+        "KL" \
+        "KL_invert" \
+        "Zolotarev" \
+        "Zolotarev_invert" \
+        "Chebyshev" \
+        "Chebyshev_invert" \
+        "Neuberger" \
+        "Neuberger_invert"
+    )
+
 # The description keys, in the order they are written, with the key of the
 # qpb parameters file each one is read from and its kind: "number" values are
 # normalized, "integers" values (gauge shifts, dimensions) have their
 # whitespace normalized, "string" values are kept as they are. Alternative qpb
-# keys are separated by "|": the generic "KL" main programs read the APE
+# keys are separated by "|": the generic overlap main programs read the APE
 # smearing from "APE iterations" and "APE alpha", while the "kernel-modes" and
 # the "invert" main programs read "Conf smearing type" and then, e.g.,
 # "APE smearing iterations"
@@ -258,11 +275,11 @@ kernel_modes_description_from_parameters_file() {
     whose value is still a placeholder (e.g. "_GAUGE_SHIFTS_" in a template)
     or that are absent are left out.
 
-    It also reads the parameters files of the "KL" generic and invert main
-    programs, which build the same kernel from the same values, so that their
-    kernel identity can be compared with that of the modes files. The generic
-    ones smear with APE only, and have no "Conf smearing type" key: it is then
-    taken to be "APE".
+    It also reads the parameters files of the main programs that can load the
+    modes (see "KERNEL_MODES_LOADING_MAIN_PROGRAM_LABELS"), which build the
+    same kernel from the same values, so that their kernel identity can be
+    compared with that of the modes files. The generic ones smear with APE
+    only, and have no "Conf smearing type" key: it is then taken to be "APE".
 
     Parameters:
     1. parameters_file: The qpb parameters file.
@@ -635,6 +652,34 @@ kernel_modes_job_is_needed() {
 }
 
 
+main_program_can_load_kernel_modes() {
+:   '
+    Function: main_program_can_load_kernel_modes
+
+    Description:
+    Tells whether the parameters files of a main program have a "Kernel modes
+    file" line, i.e. whether its label is among
+    "KERNEL_MODES_LOADING_MAIN_PROGRAM_LABELS".
+
+    Parameters:
+    1. main_program_label: The label, e.g. "Zolotarev_invert" (see
+       "main_program_label").
+
+    Returns:
+    - 0 if it can load kernel modes files.
+    - 1 otherwise.
+    '
+
+    local main_program_label="$1"
+
+    local label
+    for label in "${KERNEL_MODES_LOADING_MAIN_PROGRAM_LABELS[@]}"; do
+        [ "$label" == "$main_program_label" ] && return 0
+    done
+    return 1
+}
+
+
 check_qpb_parameters_line_length() {
 :   '
     Function: check_qpb_parameters_line_length
@@ -673,8 +718,9 @@ find_kernel_modes_file() {
     Function: find_kernel_modes_file
 
     Description:
-    Finds the modes file that a job of a "KL" generic or invert main program
-    is to load, and checks that it can, before the job is submitted. The file
+    Finds the modes file that a job of a main program listed in
+    "KERNEL_MODES_LOADING_MAIN_PROGRAM_LABELS" is to load, and checks that it
+    can, before the job is submitted. The file
     is "<parent directory>/<kernel subdirectory>/modes_<configuration file
     name>.dat", where the subdirectory is named after the kernel of the job,
     read from its filled parameters file, exactly as for the "kernel-modes"
@@ -690,6 +736,14 @@ find_kernel_modes_file() {
     warns: qpb itself checks, when it loads them, that each mode has
     ||X v - lambda v|| / |lambda| <= sqrt(inner solver epsilon), which the
     stored "KERNEL_MODES_EPSILON" guarantees only if it is not larger.
+
+    These two checks, on the number and on the accuracy of the modes, concern
+    the deflation of the modes, so they are made only for the main programs
+    that deflate, whose parameters files have a "Deflation k" line ("KL" and
+    "Zolotarev"); the accuracy rule is that of the "KL" main programs. For the
+    others ("Chebyshev" and "Neuberger") it is not yet known how qpb will use
+    the modes, so the modes file is only checked to exist and to belong to the
+    kernel of the job.
 
     Parameters:
     1. parameters_file: The filled qpb parameters file of the job.
@@ -722,6 +776,10 @@ find_kernel_modes_file() {
     modes_files_stem+=$(kernel_modes_file_stem "$configuration_file")
     local modes_file="${modes_files_stem}.dat"
     local description_file="${modes_files_stem}.txt"
+
+    # Empty for the main programs that do not deflate
+    local deflation_k
+    deflation_k=$(extract_qpb_parameter_value "$parameters_file" "Deflation k")
 
     local warning_message="" warning_details="" stored_description job_id
     if [ ! -e "$modes_file" ]; then
@@ -760,9 +818,7 @@ find_kernel_modes_file() {
         done
         differences="${differences#$'\n'}"
 
-        local deflation_k stored_modes
-        deflation_k=$(extract_qpb_parameter_value "$parameters_file" \
-                                                            "Deflation k")
+        local stored_modes
         stored_modes=$(kernel_modes_description_value "$stored_description" \
                                                             "NUMBER_OF_MODES")
 
@@ -772,7 +828,8 @@ find_kernel_modes_file() {
             warning_message+="probably moved or edited by hand"
             warning_details="Differences (that file vs this job):\n"
             warning_details+="${differences}"
-        elif awk -v stored="$stored_modes" -v wanted="$deflation_k" \
+        elif [ -n "$deflation_k" ] \
+            && awk -v stored="$stored_modes" -v wanted="$deflation_k" \
                         'BEGIN { exit !(stored + 0 < wanted + 0) }'; then
             warning_message="Kernel modes file '${modes_file}' holds "
             warning_message+="${stored_modes} modes, fewer than the Deflation "
@@ -792,12 +849,15 @@ find_kernel_modes_file() {
     fi
 
     # The accuracy is only warned about; qpb checks the actual residuals
-    local inner_solver_epsilon stored_epsilon
-    inner_solver_epsilon=$(extract_qpb_parameter_value_of_any \
+    local inner_solver_epsilon="" stored_epsilon
+    if [ -n "$deflation_k" ]; then
+        inner_solver_epsilon=$(extract_qpb_parameter_value_of_any \
                     "$parameters_file" "Inner solver epsilon|Solver epsilon")
+    fi
     stored_epsilon=$(kernel_modes_description_value "$stored_description" \
                                                     "KERNEL_MODES_EPSILON")
-    if awk -v stored="$stored_epsilon" -v inner="$inner_solver_epsilon" \
+    if [ -n "$inner_solver_epsilon" ] \
+        && awk -v stored="$stored_epsilon" -v inner="$inner_solver_epsilon" \
                     'BEGIN { exit !(stored + 0 > sqrt(inner + 0)) }'; then
         warning_message="The modes of '${modes_file}' are accurate to "
         warning_message+="${stored_epsilon}, which does not guarantee the "
